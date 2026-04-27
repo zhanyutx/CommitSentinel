@@ -1,0 +1,25 @@
+diff --git a/tests/fixtures/sample_projects/clean_project/utils.py b/tests/fixtures/sample_projects/clean_project/utils.py
+index 7777777..8888888 100644
+--- a/tests/fixtures/sample_projects/clean_project/utils.py
++++ b/tests/fixtures/sample_projects/clean_project/utils.py
+@@ -1,2 +1,6 @@
+-def slugify(value: str) -> str:
+-    return value.strip().lower().replace(" ", "-")
++def slugify(value: str) -> str:
++    return value.strip().lower().replace(" ", "-")
++
++def normalize_username(value: str) -> str:
++    return value.strip().lower().replace(" ", "_")
+diff --git a/tests/fixtures/sample_projects/clean_project/test_utils.py b/tests/fixtures/sample_projects/clean_project/test_utils.py
+index 9999999..aaaaaaa 100644
+--- a/tests/fixtures/sample_projects/clean_project/test_utils.py
++++ b/tests/fixtures/sample_projects/clean_project/test_utils.py
+@@ -1,2 +1,6 @@
+ from utils import slugify
++from utils import normalize_username
+ 
+ def test_slugify():
+     assert slugify("Hello World") == "hello-world"
++
++def test_normalize_username():
++    assert normalize_username(" Alice Smith ") == "alice_smith"

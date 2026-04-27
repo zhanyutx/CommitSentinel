@@ -1,0 +1,24 @@
+__pycache__/
+.codex
+.pytest_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+dist/
+build/
+*.egg-info/
+.venv/
+.venv-core/
+venv/
+.commitsentinel/
+commitsentinel-report.*
+
+# Local runtime configuration. Keep real provider credentials out of git.
+commitsentinel.yaml
+.env
+.env.*
+!.env.example
+
+# Local development and planning notes; publish curated docs separately.
+docs/
+Commitsentinel project document.MD

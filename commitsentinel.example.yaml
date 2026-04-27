@@ -1,0 +1,40 @@
+llm:
+  provider: "auto"
+  base_url: "http://localhost:11434/v1"
+  # Safe placeholder for local Ollama-compatible usage. For paid/cloud providers,
+  # prefer COMMITSENTINEL_API_KEY or provider-specific environment variables.
+  api_key: "ollama"
+  model: "qwen2.5-coder:7b"
+  structured_output_strategy: "auto"
+  temperature: 0.1
+  max_tokens: 2048
+
+review:
+  verdict_threshold: 4.0
+  enable_human_in_loop: true
+  # Legacy compatibility field kept so older configs still load.
+  # No supported engine reads this flag; LangGraph review remains graph-parallel.
+  parallel_agents: true
+  require_live_llm: false
+  output_format: "rich"
+  output_file: null
+  # For one-off higher-context staged self-review, prefer CLI `--max-diff-lines` over editing YAML.
+  max_diff_lines: 600
+  scoring_weights:
+    severities:
+      critical: 4.0
+      high: 3.0
+      medium: 2.0
+      low: 1.0
+      info: 0.25
+    agents:
+      logic_auditor: 1.0
+      hallucination_hunter: 1.2
+      security_scanner: 1.4
+      consistency_checker: 0.8
+      test_coverage_assessor: 1.0
+
+tools:
+  semgrep_ruleset: "p/default"
+  pylint_enabled: true
+  coverage_run_enabled: false

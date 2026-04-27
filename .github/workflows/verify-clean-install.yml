@@ -1,0 +1,32 @@
+name: Verify Clean Install
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  verify-clean-install:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - python-version: "3.11"
+            mode: minimal
+          - python-version: "3.12"
+            mode: minimal
+          - python-version: "3.11"
+            mode: review-tools
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Run clean-install smoke
+        run: bash scripts/verify_clean_install.sh ${{ matrix.mode }}

@@ -1,0 +1,12 @@
+diff --git a/tests/fixtures/sample_projects/sql_injection_project/db.py b/tests/fixtures/sample_projects/sql_injection_project/db.py
+index 3333333..4444444 100644
+--- a/tests/fixtures/sample_projects/sql_injection_project/db.py
++++ b/tests/fixtures/sample_projects/sql_injection_project/db.py
+@@ -1,5 +1,5 @@
+ import sqlite3
+ 
+ def lookup_user(conn: sqlite3.Connection, username: str):
+-    query = "SELECT id, username FROM users WHERE username = ?"
+-    return conn.execute(query, (username,)).fetchall()
++    query = f'SELECT id, username FROM users WHERE username = "{username}"'
++    return conn.execute(query).fetchall()

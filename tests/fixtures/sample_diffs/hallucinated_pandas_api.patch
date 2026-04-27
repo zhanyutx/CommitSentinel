@@ -1,0 +1,11 @@
+diff --git a/tests/fixtures/sample_projects/hallucination_project/reporting.py b/tests/fixtures/sample_projects/hallucination_project/reporting.py
+index 1111111..2222222 100644
+--- a/tests/fixtures/sample_projects/hallucination_project/reporting.py
++++ b/tests/fixtures/sample_projects/hallucination_project/reporting.py
+@@ -1,4 +1,5 @@
+ import pandas as pd
+ 
+ def load_report(path: str):
+-    return pd.read_csv(path)
++    frame = pd.read_excel_fast(path)
++    return frame.to_dict(orient="records")

@@ -1,0 +1,13 @@
+diff --git a/tests/fixtures/sample_projects/null_check_project/service.py b/tests/fixtures/sample_projects/null_check_project/service.py
+index 5555555..6666666 100644
+--- a/tests/fixtures/sample_projects/null_check_project/service.py
++++ b/tests/fixtures/sample_projects/null_check_project/service.py
+@@ -1,7 +1,5 @@
+ from typing import Any
+ 
+ def build_profile(user: dict[str, Any] | None) -> dict[str, str]:
+-    if user is None:
+-        return {"email": ""}
+-    email = str(user.get("email", "")).strip().lower()
++    email = user["email"].strip().lower()
+     return {"email": email}
