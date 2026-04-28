@@ -13,6 +13,7 @@ from commitsentinel.errors import ConfigurationError, EngineUnavailableError
 from commitsentinel.graph.checkpoints import LangGraphRunStore
 from commitsentinel.graph.contracts import ReviewInputs
 from commitsentinel.graph.specialists import SPECIALIST_DEFINITIONS, SpecialistDefinition
+from commitsentinel.graph.nodes.evidence import evidence_collection_node
 from commitsentinel.graph.nodes.human_loop import (
     HumanInterruptPayload,
     HumanResumeAction,
@@ -26,6 +27,7 @@ from commitsentinel.graph.state import (
     collect_findings_from_state,
     deserialize_config,
     deserialize_diff_context,
+    deserialize_evidence_bundle,
     deserialize_overrides,
     deserialize_verdict,
     serialize_model,
@@ -51,6 +53,11 @@ class LangGraphReviewEngine:
         console: Console | None = None,
         run_id: str | None = None,
     ) -> VerdictReport:
+        if self.llm is None and not config.review.allow_tool_only_debug:
+            raise ConfigurationError(
+                "Live LLM review is required for formal review, but no LLM client is configured. "
+                "Configure a live LLM or rerun with `--tool-only-debug` only to debug evidence collectors."
+            )
         effective_interactive = interactive and config.review.enable_human_in_loop
         resolved_run_id = run_id or str(uuid4())
         self.last_run_id = resolved_run_id
@@ -151,6 +158,7 @@ class LangGraphReviewEngine:
             raise EngineUnavailableError("langgraph is required for the native LangGraph engine.") from exc
 
         builder = StateGraph(CommitSentinelState)
+        builder.add_node("evidence_collection", evidence_collection_node)
         for specialist in SPECIALIST_DEFINITIONS:
             builder.add_node(
                 specialist.node_name,
@@ -159,8 +167,9 @@ class LangGraphReviewEngine:
         builder.add_node("human_in_the_loop", human_in_the_loop_node)
         builder.add_node("verdict", self._run_verdict_node)
 
+        builder.add_edge(START, "evidence_collection")
         for specialist in SPECIALIST_DEFINITIONS:
-            builder.add_edge(START, specialist.node_name)
+            builder.add_edge("evidence_collection", specialist.node_name)
             builder.add_edge(specialist.node_name, "human_in_the_loop")
         builder.add_edge("verdict", END)
         return builder.compile(checkpointer=checkpointer or InMemorySaver())
@@ -169,7 +178,15 @@ class LangGraphReviewEngine:
         def node(state: CommitSentinelState):
             diff_context = deserialize_diff_context(state["diff_context"])
             config = deserialize_config(state["config"])
-            findings = specialist.runner(ReviewInputs(diff_context=diff_context, config=config, llm=self.llm))
+            evidence_bundle = deserialize_evidence_bundle(state.get("evidence_bundle"))
+            findings = specialist.runner(
+                ReviewInputs(
+                    diff_context=diff_context,
+                    config=config,
+                    llm=self.llm,
+                    evidence_bundle=evidence_bundle,
+                )
+            )
             return {specialist.findings_key: serialize_model(findings)}
 
         return node

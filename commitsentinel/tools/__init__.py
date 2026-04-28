@@ -20,6 +20,14 @@ from commitsentinel.tools.coverage_tools import (
     is_test_file,
     run_coverage_check,
 )
+from commitsentinel.tools.evidence_collectors import (
+    EvidenceCollectionResult,
+    collect_api_compat_evidence,
+    collect_pylint_evidence,
+    collect_secret_evidence,
+    collect_semgrep_evidence,
+    collect_test_evidence,
+)
 from commitsentinel.tools.import_checker import ImportReport, check_imports
 from commitsentinel.tools.pylint_tools import LintReport, execute_pylint
 from commitsentinel.tools.secret_scanner import SecretsReport, scan_for_secrets
@@ -37,6 +45,7 @@ __all__ = [
     "CodebaseContext",
     "CoverageReport",
     "ErrorPathSignal",
+    "EvidenceCollectionResult",
     "FunctionSignature",
     "ImportReport",
     "LintReport",
@@ -49,6 +58,11 @@ __all__ = [
     "changed_function_names_from_file",
     "check_attribute_access",
     "check_imports",
+    "collect_api_compat_evidence",
+    "collect_pylint_evidence",
+    "collect_secret_evidence",
+    "collect_semgrep_evidence",
+    "collect_test_evidence",
     "execute_pylint",
     "extract_naming_patterns",
     "extract_new_functions",

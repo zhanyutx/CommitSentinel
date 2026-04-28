@@ -229,6 +229,27 @@ def test_build_evidence_bundle_collects_api_evidence_from_invented_api_fixture(
     )
 
 
+def test_build_evidence_bundle_records_collector_failures(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    diff_context = DiffContext(
+        changed_files=[ChangedFile(path="commitsentinel/review.py", language="python")],
+        raw_diff="diff --git a/commitsentinel/review.py b/commitsentinel/review.py",
+        project_root=tmp_path,
+        source="patch",
+    )
+
+    def fail_pylint(*_args, **_kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr("commitsentinel.graph.nodes.evidence.collect_pylint_evidence", fail_pylint)
+
+    bundle = build_evidence_bundle(diff_context, _config_without_external_collectors())
+
+    assert any("Evidence collector `pylint` failed: boom" in item for item in bundle.warnings)
+
+
 def test_graph_runs_evidence_collection_before_specialists_and_passes_bundle(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
