@@ -5,7 +5,12 @@ from __future__ import annotations
 from statistics import mean
 
 from commitsentinel.graph.contracts import ReviewInputs
-from commitsentinel.graph.agents.base import invoke_structured_model, make_issue, merge_warning_lists, summarize_diff_context
+from commitsentinel.graph.agents.base import (
+    invoke_structured_model,
+    make_issue,
+    merge_warning_lists,
+)
+from commitsentinel.graph.prompts import build_hallucination_prompt
 from commitsentinel.models.findings import HallucinatedCall, HallucinationFindings, Severity
 from commitsentinel.tools import (
     check_attribute_access,
@@ -85,19 +90,12 @@ def run_hallucination_hunter(review_inputs: ReviewInputs) -> HallucinationFindin
         warnings=merge_warning_lists(diff_context.warnings, warnings),
     )
 
-    prompt = (
-        "You are the CommitSentinel Hallucination Hunter.\n"
-        "Inspect the diff for invented APIs, impossible imports, or incorrect signatures.\n"
-        "Stay within runtime-compatibility concerns; do not report generic security issues.\n"
-        "Return JSON matching the HallucinationFindings schema.\n\n"
-        f"{summarize_diff_context(diff_context)}\n\n"
-        f"Static evidence: {base.model_dump_json(indent=2)}"
-    )
+    prompt = build_hallucination_prompt(diff_context, review_inputs.evidence_bundle, base)
     llm_result = invoke_structured_model(
         review_inputs.llm,
         prompt,
         HallucinationFindings,
-        require_success=review_inputs.config.review.require_live_llm,
+        require_success=not review_inputs.config.review.allow_tool_only_debug,
         failure_context="Hallucination Hunter LLM call",
     )
     if llm_result.result is None:

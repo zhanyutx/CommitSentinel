@@ -5,7 +5,12 @@ from __future__ import annotations
 from statistics import mean
 
 from commitsentinel.graph.contracts import ReviewInputs
-from commitsentinel.graph.agents.base import invoke_structured_model, make_issue, merge_warning_lists, summarize_diff_context
+from commitsentinel.graph.agents.base import (
+    invoke_structured_model,
+    make_issue,
+    merge_warning_lists,
+)
+from commitsentinel.graph.prompts import build_test_coverage_prompt
 from commitsentinel.models.findings import Severity, TestCoverageFindings
 from commitsentinel.tools import (
     assess_error_path_test_gap,
@@ -105,19 +110,18 @@ def run_test_coverage_assessor(review_inputs: ReviewInputs) -> TestCoverageFindi
         warnings=warnings,
     )
 
-    prompt = (
-        "You are the CommitSentinel Test Coverage Assessor.\n"
-        "Assess whether the diff introduces untested logic. Return JSON matching the TestCoverageFindings schema.\n\n"
-        f"{summarize_diff_context(diff_context)}\n\n"
-        f"Function extraction: {[item.model_dump() for item in new_functions]}\n"
-        f"Coverage map: {coverage_map.model_dump_json(indent=2)}\n"
-        f"Preliminary findings: {base.model_dump_json(indent=2)}"
+    prompt = build_test_coverage_prompt(
+        diff_context,
+        review_inputs.evidence_bundle,
+        base,
+        function_extraction=new_functions,
+        coverage_map=coverage_map,
     )
     llm_result = invoke_structured_model(
         review_inputs.llm,
         prompt,
         TestCoverageFindings,
-        require_success=review_inputs.config.review.require_live_llm,
+        require_success=not review_inputs.config.review.allow_tool_only_debug,
         failure_context="Test Coverage Assessor LLM call",
     )
     if llm_result.result is None:

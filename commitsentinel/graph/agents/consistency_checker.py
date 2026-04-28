@@ -6,7 +6,12 @@ import ast
 from statistics import mean
 
 from commitsentinel.graph.contracts import ReviewInputs
-from commitsentinel.graph.agents.base import invoke_structured_model, make_issue, merge_warning_lists, summarize_diff_context
+from commitsentinel.graph.agents.base import (
+    invoke_structured_model,
+    make_issue,
+    merge_warning_lists,
+)
+from commitsentinel.graph.prompts import build_consistency_prompt
 from commitsentinel.models.findings import ConsistencyFindings, Severity
 from commitsentinel.tools import extract_naming_patterns, sample_codebase_context
 
@@ -88,20 +93,18 @@ def run_consistency_checker(review_inputs: ReviewInputs) -> ConsistencyFindings:
         ),
     )
 
-    prompt = (
-        "You are the CommitSentinel Consistency Checker.\n"
-        "Compare the diff against local conventions and return JSON matching the ConsistencyFindings schema.\n"
-        "Do not restate security or logic findings unless the convention mismatch itself is the evidence.\n\n"
-        f"{summarize_diff_context(diff_context)}\n\n"
-        f"Codebase context: {context.model_dump_json(indent=2)}\n"
-        f"Naming patterns: {naming.model_dump_json(indent=2)}\n"
-        f"Preliminary findings: {base.model_dump_json(indent=2)}"
+    prompt = build_consistency_prompt(
+        diff_context,
+        review_inputs.evidence_bundle,
+        base,
+        codebase_context=context,
+        naming_patterns=naming,
     )
     llm_result = invoke_structured_model(
         review_inputs.llm,
         prompt,
         ConsistencyFindings,
-        require_success=review_inputs.config.review.require_live_llm,
+        require_success=not review_inputs.config.review.allow_tool_only_debug,
         failure_context="Consistency Checker LLM call",
     )
     if llm_result.result is None:

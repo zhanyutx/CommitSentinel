@@ -3,9 +3,19 @@
 from __future__ import annotations
 
 from enum import Enum
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+
+def _normalize_string_list(value: Any) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, list):
+        return [str(item) for item in value]
+    if isinstance(value, str):
+        return [value]
+    return [str(value)]
 
 
 class Severity(str, Enum):
@@ -25,6 +35,11 @@ class Issue(BaseModel):
     agent: str
     evidence: list[str] = Field(default_factory=list)
     related_agents: list[str] = Field(default_factory=list)
+
+    @field_validator("evidence", "related_agents", mode="before")
+    @classmethod
+    def normalize_string_lists(cls, value: Any) -> list[str]:
+        return _normalize_string_list(value)
 
 
 class Override(BaseModel):
@@ -126,18 +141,86 @@ class SecurityFindings(FindingsBase):
         return issues
 
 
+def _normalize_issue_payload(item: Any, *, agent: str, category: str) -> Any:
+    if not isinstance(item, dict):
+        return item
+    description = item.get("description") or item.get("message") or item.get("reason")
+    if not isinstance(description, str) or not description.strip():
+        return item
+    normalized = dict(item)
+    normalized.setdefault("file", "unknown")
+    normalized.setdefault("line", None)
+    normalized.setdefault("category", category)
+    normalized["description"] = description
+    normalized.setdefault("severity", Severity.LOW)
+    normalized["agent"] = agent
+    normalized["evidence"] = _normalize_string_list(normalized.get("evidence"))
+    return normalized
+
+
 class ConsistencyFindings(FindingsBase):
     style_violations: list[Issue] = Field(default_factory=list)
     pattern_conflicts: list[Issue] = Field(default_factory=list)
 
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_llm_issue_shorthand(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        normalized = dict(data)
+        for key, category in (
+            ("style_violations", "style_violation"),
+            ("pattern_conflicts", "pattern_conflict"),
+        ):
+            items = normalized.get(key)
+            if isinstance(items, list):
+                normalized[key] = [
+                    _normalize_issue_payload(item, agent="consistency_checker", category=category)
+                    for item in items
+                ]
+        return normalized
+
     def flatten_issues(self) -> list[Issue]:
         return [*self.style_violations, *self.pattern_conflicts]
+
+
+def _normalize_test_coverage_issue_payload(item: Any) -> Any:
+    if not isinstance(item, dict):
+        return item
+
+    description = item.get("description")
+    if not isinstance(description, str) or not description.strip():
+        return item
+
+    normalized = dict(item)
+    normalized.setdefault("file", "tests")
+    normalized.setdefault("line", None)
+    normalized.setdefault("category", "missing_test")
+    normalized.setdefault("severity", Severity.MEDIUM)
+    normalized["agent"] = "test_coverage_assessor"
+    normalized["evidence"] = _normalize_string_list(normalized.get("evidence"))
+    return normalized
 
 
 class TestCoverageFindings(FindingsBase):
     untested_functions: list[str] = Field(default_factory=list)
     missing_edge_case_tests: list[Issue] = Field(default_factory=list)
     coverage_delta_estimate: str = ""
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_llm_edge_case_issue_shorthand(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+
+        items = data.get("missing_edge_case_tests")
+        if not isinstance(items, list):
+            return data
+
+        normalized_items = [_normalize_test_coverage_issue_payload(item) for item in items]
+        if normalized_items == items:
+            return data
+        return {**data, "missing_edge_case_tests": normalized_items}
 
     def flatten_issues(self) -> list[Issue]:
         issues = list(self.missing_edge_case_tests)

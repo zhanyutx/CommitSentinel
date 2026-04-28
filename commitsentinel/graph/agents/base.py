@@ -12,6 +12,7 @@ from pydantic import BaseModel, ValidationError
 from commitsentinel.diff.models import DiffContext
 from commitsentinel.errors import LiveLLMRequiredError
 from commitsentinel.llm import coerce_live_llm_client, describe_llm_runtime
+from commitsentinel.models.evidence import EvidenceBundle
 from commitsentinel.models.findings import Issue, Severity
 
 MODEL_T = TypeVar("MODEL_T", bound=BaseModel)
@@ -56,6 +57,12 @@ def summarize_diff_context(diff_context: DiffContext) -> str:
         "Raw diff:\n"
         f"{diff_context.review_diff}"
     )
+
+
+def format_evidence_bundle(evidence_bundle: EvidenceBundle | None) -> str:
+    if evidence_bundle is None:
+        return "Evidence bundle: none"
+    return f"Evidence bundle:\n{evidence_bundle.model_dump_json(indent=2)}"
 
 
 def severity_from_code(code: str) -> Severity:

@@ -13,6 +13,14 @@ from commitsentinel.graph.agents.test_coverage_assessor import run_test_coverage
 from commitsentinel.tools.pylint_tools import LintReport
 
 
+def _tool_only_config():
+    return DEFAULT_CONFIG.model_copy(
+        update={
+            "review": DEFAULT_CONFIG.review.model_copy(update={"allow_tool_only_debug": True}),
+        }
+    )
+
+
 def test_hallucination_hunter_uses_tool_evidence_without_llm(tmp_path: Path) -> None:
     file_path = tmp_path / "sample.py"
     file_path.write_text(
@@ -48,7 +56,7 @@ def test_hallucination_hunter_uses_tool_evidence_without_llm(tmp_path: Path) -> 
     )
 
     findings = run_hallucination_hunter(
-        ReviewInputs(diff_context=diff_context, config=DEFAULT_CONFIG, llm=None)
+        ReviewInputs(diff_context=diff_context, config=_tool_only_config(), llm=None)
     )
 
     assert [issue.category for issue in findings.suspicious_patterns] == ["missing_import"]
@@ -92,7 +100,7 @@ def test_security_scanner_flags_f_string_sql_injection_without_llm(tmp_path: Pat
     )
 
     findings = run_security_scanner(
-        ReviewInputs(diff_context=diff_context, config=DEFAULT_CONFIG, llm=None)
+        ReviewInputs(diff_context=diff_context, config=_tool_only_config(), llm=None)
     )
 
     assert any(vulnerability.title == "possible_sql_injection" for vulnerability in findings.vulnerabilities)
@@ -132,7 +140,7 @@ def test_logic_auditor_routes_downgraded_pylint_noise_to_notes(monkeypatch, tmp_
     )
 
     findings = run_logic_auditor(
-        ReviewInputs(diff_context=diff_context, config=DEFAULT_CONFIG, llm=None)
+        ReviewInputs(diff_context=diff_context, config=_tool_only_config(), llm=None)
     )
 
     assert findings.issues == []
@@ -175,7 +183,7 @@ def test_test_coverage_assessor_skips_thin_compat_error_wrappers(tmp_path: Path)
     )
 
     findings = run_test_coverage_assessor(
-        ReviewInputs(diff_context=diff_context, config=DEFAULT_CONFIG, llm=None)
+        ReviewInputs(diff_context=diff_context, config=_tool_only_config(), llm=None)
     )
 
     assert findings.missing_edge_case_tests == []
@@ -213,7 +221,7 @@ def test_test_coverage_assessor_flags_public_error_path_without_tests(tmp_path: 
     )
 
     findings = run_test_coverage_assessor(
-        ReviewInputs(diff_context=diff_context, config=DEFAULT_CONFIG, llm=None)
+        ReviewInputs(diff_context=diff_context, config=_tool_only_config(), llm=None)
     )
 
     assert len(findings.missing_edge_case_tests) == 1

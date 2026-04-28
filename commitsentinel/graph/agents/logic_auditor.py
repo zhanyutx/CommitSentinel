@@ -11,8 +11,8 @@ from commitsentinel.graph.agents.base import (
     make_issue,
     merge_warning_lists,
     severity_from_code,
-    summarize_diff_context,
 )
+from commitsentinel.graph.prompts import build_logic_prompt
 from commitsentinel.models.findings import LogicFindings, Severity
 from commitsentinel.tools import execute_pylint, run_ast_analysis
 
@@ -106,20 +106,12 @@ def run_logic_auditor(review_inputs: ReviewInputs) -> LogicFindings:
         warnings=merge_warning_lists(diff_context.warnings, warnings),
     )
 
-    prompt = (
-        "You are the CommitSentinel Logic Auditor.\n"
-        "Review the diff and tool evidence for semantic or control-flow problems.\n"
-        "Do not restate standalone security findings unless you can tie them to logic-specific evidence such as "
-        "removed validation, missing guards, exception flow, or linter evidence.\n"
-        "Return JSON matching the LogicFindings schema.\n\n"
-        f"{summarize_diff_context(diff_context)}\n\n"
-        f"Preliminary findings: {base.model_dump_json(indent=2)}"
-    )
+    prompt = build_logic_prompt(diff_context, review_inputs.evidence_bundle, base)
     llm_result = invoke_structured_model(
         review_inputs.llm,
         prompt,
         LogicFindings,
-        require_success=review_inputs.config.review.require_live_llm,
+        require_success=not review_inputs.config.review.allow_tool_only_debug,
         failure_context="Logic Auditor LLM call",
     )
     if llm_result.result is None:
