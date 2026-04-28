@@ -29,4 +29,8 @@ jobs:
           python-version: ${{ matrix.python-version }}
 
       - name: Run clean-install smoke
+        env:
+          # Clean-install smoke uses --tool-only-debug and must not call the live DeepSeek API.
+          # The dummy key only satisfies config placeholders in isolated CI environments.
+          DEEPSEEK_API_KEY: SK-DUMMY
         run: bash scripts/verify_clean_install.sh ${{ matrix.mode }}

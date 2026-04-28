@@ -36,10 +36,16 @@ fi
 pushd "${WORKDIR}" >/dev/null
 python -m commitsentinel --version
 commitsentinel --version
+
+# Clean-install smoke tests must not spend live LLM tokens or depend on external API availability.
+# Use a dummy key plus explicit tool-only-debug mode to verify installation, CLI wiring, diff parsing,
+# report generation, and optional analyzer availability without calling DeepSeek.
+export DEEPSEEK_API_KEY="${DEEPSEEK_API_KEY:-SK-DUMMY}"
 python -m commitsentinel review \
   --diff "${PATCH_PATH}" \
   --project-root "${REPO_ROOT}" \
   --no-interactive \
+  --tool-only-debug \
   --output-format json \
   --output-file "${REPORT_PATH}"
 popd >/dev/null
@@ -64,4 +70,4 @@ if blocked:
 ' "${REPORT_PATH}"
 fi
 
-echo "verify_clean_install: ${MODE} passed"
+echo "verify_clean_install: ${MODE} passed (tool-only-debug)"
