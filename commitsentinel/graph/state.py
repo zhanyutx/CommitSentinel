@@ -8,6 +8,7 @@ from pydantic import BaseModel
 
 from commitsentinel.config import SentinelConfig
 from commitsentinel.diff.models import DiffContext
+from commitsentinel.models.evidence import EvidenceBundle
 from commitsentinel.models.findings import (
     AllFindings,
     ConsistencyFindings,
@@ -35,6 +36,7 @@ class CommitSentinelState(TypedDict, total=False):
     security_findings: SerializedModel | None
     consistency_findings: SerializedModel | None
     test_coverage_findings: SerializedModel | None
+    evidence_bundle: SerializedModel | None
     human_overrides: list[SerializedModel] | None
     verdict: SerializedModel | None
 
@@ -55,6 +57,12 @@ def deserialize_config(payload: SerializedModel) -> SentinelConfig:
 
 def deserialize_overrides(payload: list[SerializedModel] | None) -> list[Override]:
     return [Override.model_validate(item) for item in payload or []]
+
+
+def deserialize_evidence_bundle(payload: SerializedModel | None) -> EvidenceBundle | None:
+    if payload is None:
+        return None
+    return EvidenceBundle.model_validate(payload)
 
 
 def deserialize_verdict(payload: SerializedModel | None) -> VerdictReport | None:
@@ -101,6 +109,7 @@ def build_initial_state(
         security_findings=None,
         consistency_findings=None,
         test_coverage_findings=None,
+        evidence_bundle=serialize_model(EvidenceBundle()),
         human_overrides=[],
         verdict=None,
     )
