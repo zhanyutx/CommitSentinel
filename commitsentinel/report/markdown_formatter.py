@@ -11,6 +11,7 @@ def format_markdown(report: VerdictReport) -> str:
         "# CommitSentinel Report",
         "",
         f"- Engine: `{report.engine}`",
+        f"- Review Mode: `{report.review_mode}`",
         f"- Score: `{report.overall_score}`",
         f"- Severity: `{report.severity_label}`",
         f"- Passed: `{report.review_passed}`",

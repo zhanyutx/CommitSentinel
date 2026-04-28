@@ -14,7 +14,7 @@ CommitSentinel 处在 `git diff` 和合并动作之间。
 
 - `langgraph` 是唯一受支持的执行引擎
 - `crewai_impl/` 目录仅作为历史参考代码保留
-- LLM 审查是可选能力；即使没有可用在线模型，也可以继续执行本地启发式和静态分析
+- 正式审查必须使用在线 LLM；tool-only 模式仅用于显式调试 evidence collectors
 
 ## 为什么做这个项目
 
@@ -34,7 +34,7 @@ CommitSentinel 的目标就是把这一步审查变成本地可执行、可重�
 - 内置 5 个 specialist reviewer：逻辑、幻觉、安全、一致性、测试覆盖
 - 基于原生 LangGraph `StateGraph`，支持 fan-out / fan-in 和可恢复执行
 - 结合本地静态分析与 OpenAI 兼容接口的 LLM 能力
-- 默认支持工具回退模式；只有显式要求时才把 LLM 不可用视为错误
+- 正式审查默认要求在线 LLM，并提供明确的 `--tool-only-debug` 模式用于调试 evidence collectors
 - 显式保留 deleted-file 语义，避免分析器把正常删除误判成工具失败
 - 支持 Rich、Markdown、JSON 三种输出
 - 支持人机交互检查点和稳定 `run_id` 恢复
@@ -54,7 +54,8 @@ CommitSentinel 的目标就是把这一步审查变成本地可执行、可重�
 
 - Python `3.11` 或 `3.12`
 - 使用 `--staged` 和 `--commit` 时需要 Git
-- 可选：`pylint`、`semgrep`、`pytest`，以及可访问的 OpenAI 兼容模型端点
+- 正式审查需要：可访问的 OpenAI 兼容模型端点
+- 可选：`pylint`、`semgrep`、`pytest`
 
 ### 从源码安装
 
@@ -111,9 +112,10 @@ commitsentinel review --staged --max-diff-lines 2000 --no-interactive
 | 对指定仓库上下文审查 patch | `commitsentinel review --diff /tmp/fix.patch --project-root /path/to/repo` |
 | 保存稳定 run id | `commitsentinel review --staged --run-id my-run` |
 | 恢复中断的审查 | `commitsentinel resume my-run --project-root /path/to/repo` |
-| 强制要求真实 LLM | `commitsentinel review --staged --require-llm` |
+| 在线 LLM 审查 | `commitsentinel review --staged --require-llm` |
+| 无 LLM 调试 evidence collectors | `commitsentinel review --staged --tool-only-debug` |
 | 输出 Markdown 报告 | `commitsentinel review --staged --output-format markdown --output-file report.md` |
-| 使用 DeepSeek 做在线审查 | `commitsentinel deepseek-review --diff /tmp/fix.patch --no-interactive` |
+| 使用 DeepSeek V4 Flash 做在线审查 | `commitsentinel deepseek-review --diff /tmp/fix.patch --no-interactive` |
 
 ### 输入模式
 
@@ -141,10 +143,10 @@ commitsentinel review --staged --max-diff-lines 2000 --no-interactive
 
 ```yaml
 llm:
-  provider: "auto"
-  base_url: "http://localhost:11434/v1"
-  api_key: "ollama"
-  model: "qwen2.5-coder:7b"
+  provider: "deepseek"
+  base_url: "https://api.deepseek.com"
+  api_key: "${DEEPSEEK_API_KEY}"
+  model: "deepseek-v4-flash"
   structured_output_strategy: "auto"
   temperature: 0.1
   max_tokens: 2048
@@ -152,7 +154,8 @@ llm:
 review:
   verdict_threshold: 4.0
   enable_human_in_loop: true
-  require_live_llm: false
+  require_live_llm: true
+  allow_tool_only_debug: false
   output_format: "rich"
   output_file: null
   max_diff_lines: 600
@@ -169,14 +172,15 @@ tools:
 - `review.max_diff_lines` 只限制传给 LLM 的 prompt diff，不影响本地分析器保留完整 diff
 - 大型 staged 自审推荐优先使用 `--max-diff-lines` 做一次性覆盖
 - `review.parallel_agents` 仍保留在配置模型里，只用于兼容旧配置，当前没有任何受支持引擎读取它
+- `review.allow_tool_only_debug` 仅用于调试 evidence collectors，并会把报告标记为不完整
 - `--engine crewai` 会被显式拒绝；当前只支持 LangGraph
 
 ## LLM 模式
 
-CommitSentinel 同时支持真实 LLM 审查和本地工具回退模式。
+CommitSentinel 的正式审查必须使用在线 LLM。
 
-- 默认情况下，如果 LLM 客户端无法构建，流程会继续执行，并在报告中记录 warning
-- `--require-llm` 会把 LLM 不可用升级为硬错误
+- `--require-llm` 保留给已有脚本使用，现在等价于默认的正式审查行为
+- `--tool-only-debug` 会在没有在线 LLM 的情况下只运行本地 evidence collectors，并把报告标记为 `tool-only-debug`；这不是完整审查
 - `deepseek-review` 会从环境变量中读取 DeepSeek 配置，并强制要求在线 LLM
 
 ### DeepSeek 快捷用法
@@ -184,7 +188,7 @@ CommitSentinel 同时支持真实 LLM 审查和本地工具回退模式。
 ```bash
 export DEEPSEEK_API_KEY="..."
 export DEEPSEEK_BASE_URL="https://api.deepseek.com"
-export DEEPSEEK_MODEL="deepseek-chat"
+export DEEPSEEK_MODEL="deepseek-v4-flash"
 
 commitsentinel deepseek-review \
   --diff tests/fixtures/sample_diffs/sql_injection.patch \

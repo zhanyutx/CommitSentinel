@@ -1,10 +1,9 @@
 llm:
-  provider: "auto"
-  base_url: "http://localhost:11434/v1"
-  # Safe placeholder for local Ollama-compatible usage. For paid/cloud providers,
-  # prefer COMMITSENTINEL_API_KEY or provider-specific environment variables.
-  api_key: "ollama"
-  model: "qwen2.5-coder:7b"
+  provider: "deepseek"
+  base_url: "https://api.deepseek.com"
+  # Resolved from DEEPSEEK_API_KEY at runtime; do not commit real API keys.
+  api_key: "${DEEPSEEK_API_KEY}"
+  model: "deepseek-v4-flash"
   structured_output_strategy: "auto"
   temperature: 0.1
   max_tokens: 2048
@@ -15,7 +14,10 @@ review:
   # Legacy compatibility field kept so older configs still load.
   # No supported engine reads this flag; LangGraph review remains graph-parallel.
   parallel_agents: true
-  require_live_llm: false
+  # Formal reviews require a live LLM by default. Use CLI `--tool-only-debug`
+  # only when debugging evidence collectors.
+  require_live_llm: true
+  allow_tool_only_debug: false
   output_format: "rich"
   output_file: null
   # For one-off higher-context staged self-review, prefer CLI `--max-diff-lines` over editing YAML.

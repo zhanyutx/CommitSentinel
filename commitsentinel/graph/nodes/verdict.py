@@ -6,6 +6,11 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 
 from commitsentinel.config import SentinelConfig
+from commitsentinel.constants import (
+    REVIEW_MODE_LIVE_LLM,
+    REVIEW_MODE_TOOL_ONLY_DEBUG,
+    TOOL_ONLY_DEBUG_WARNING,
+)
 from commitsentinel.models.findings import (
     AllFindings,
     HallucinatedCall,
@@ -242,10 +247,15 @@ def build_verdict(
         notes.append(
             "Config `review.parallel_agents=false` is deprecated and ignored; CommitSentinel only supports the native LangGraph engine, and specialist execution remains graph-parallel."
         )
+    review_mode = REVIEW_MODE_LIVE_LLM
+    if config.review.allow_tool_only_debug:
+        review_mode = REVIEW_MODE_TOOL_ONLY_DEBUG
+        notes.append(TOOL_ONLY_DEBUG_WARNING)
     tooling_warnings, analysis_notes = _split_notes(notes)
     recommendations = _build_recommendations(deduped_issues, analysis_notes)
 
     return VerdictReport(
+        review_mode=review_mode,
         overall_score=normalized_score,
         severity_label=severity_label,
         priority_findings=deduped_issues[:10],

@@ -26,10 +26,10 @@ StructuredOutputStrategy = Literal["auto", "function_calling", "json_schema", "j
 
 
 class LLMConfig(BaseModel):
-    provider: LLMProvider = "auto"
-    base_url: str = "http://localhost:11434/v1"
-    api_key: str = "ollama"
-    model: str = "qwen2.5-coder:7b"
+    provider: LLMProvider = "deepseek"
+    base_url: str = DEEPSEEK_DEFAULT_BASE_URL
+    api_key: str = "${DEEPSEEK_API_KEY}"
+    model: str = DEEPSEEK_DEFAULT_MODEL
     structured_output_strategy: StructuredOutputStrategy = "auto"
     temperature: float = 0.1
     max_tokens: int = 2048
@@ -60,7 +60,8 @@ class ReviewConfig(BaseModel):
     verdict_threshold: float = 4.0
     enable_human_in_loop: bool = True
     parallel_agents: bool = True
-    require_live_llm: bool = False
+    require_live_llm: bool = True
+    allow_tool_only_debug: bool = False
     output_format: Literal["rich", "json", "markdown"] = "rich"
     output_file: str | None = None
     max_diff_lines: int = 600
@@ -90,10 +91,11 @@ class SentinelConfig(BaseModel):
 DEFAULT_CONFIG = SentinelConfig()
 
 DEFAULT_CONFIG_TEMPLATE = """llm:
-  provider: "auto"
-  base_url: "http://localhost:11434/v1"
-  api_key: "ollama"
-  model: "qwen2.5-coder:7b"
+  provider: "deepseek"
+  base_url: "https://api.deepseek.com"
+  # Resolved from DEEPSEEK_API_KEY at runtime; do not commit real API keys.
+  api_key: "${DEEPSEEK_API_KEY}"
+  model: "deepseek-v4-flash"
   structured_output_strategy: "auto"
   temperature: 0.1
   max_tokens: 2048
@@ -104,7 +106,10 @@ review:
   # Legacy compatibility field kept so older configs still load.
   # No supported engine reads this flag; LangGraph review remains graph-parallel.
   parallel_agents: true
-  require_live_llm: false
+  # Formal reviews require a live LLM by default. Use CLI `--tool-only-debug`
+  # only when debugging evidence collectors.
+  require_live_llm: true
+  allow_tool_only_debug: false
   output_format: "rich"
   output_file: null
   # For one-off higher-context staged self-review, prefer CLI `--max-diff-lines` over editing YAML.
@@ -151,13 +156,24 @@ def load_config(path: str | Path | None = None) -> SentinelConfig:
         except yaml.YAMLError as exc:
             raise ConfigurationError(f"Invalid YAML in config file: {config_path}") from exc
 
-    env_api_key = os.environ.get(ENV_API_KEY)
+    env_api_key = os.environ.get(ENV_API_KEY) or os.environ.get(DEEPSEEK_ENV_API_KEY)
     if env_api_key:
         payload.setdefault("llm", {})
         payload["llm"]["api_key"] = env_api_key
+    if os.environ.get(DEEPSEEK_ENV_BASE_URL):
+        payload.setdefault("llm", {})
+        payload["llm"]["base_url"] = os.environ[DEEPSEEK_ENV_BASE_URL]
+    if os.environ.get(DEEPSEEK_ENV_MODEL):
+        payload.setdefault("llm", {})
+        payload["llm"]["model"] = os.environ[DEEPSEEK_ENV_MODEL]
 
     try:
-        return SentinelConfig.model_validate(payload)
+        config = SentinelConfig.model_validate(payload)
+        if config.llm.api_key == "${DEEPSEEK_API_KEY}" and config.review.require_live_llm:
+            raise ConfigurationError(
+                f"{DEEPSEEK_ENV_API_KEY} or {ENV_API_KEY} is required for DeepSeek-backed live review."
+            )
+        return config
     except ValidationError as exc:
         raise ConfigurationError(str(exc)) from exc
 
@@ -187,5 +203,7 @@ def apply_deepseek_env_profile(
             "model": model_override or os.environ.get(DEEPSEEK_ENV_MODEL, DEEPSEEK_DEFAULT_MODEL),
         }
     )
-    review = config.review.model_copy(update={"require_live_llm": True})
+    review = config.review.model_copy(
+        update={"require_live_llm": True, "allow_tool_only_debug": False}
+    )
     return config.model_copy(update={"llm": llm, "review": review})

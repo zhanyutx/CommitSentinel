@@ -8,6 +8,7 @@ from commitsentinel.models.findings import AllFindings, Issue
 
 
 class VerdictReport(BaseModel):
+    review_mode: str = "live-llm"
     overall_score: float
     severity_label: str
     priority_findings: list[Issue] = Field(default_factory=list)

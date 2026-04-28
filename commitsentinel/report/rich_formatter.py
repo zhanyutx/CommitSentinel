@@ -33,6 +33,7 @@ def render_rich(report: VerdictReport):
     summary.add_column(style="bold")
     summary.add_column()
     summary.add_row("Engine", report.engine)
+    summary.add_row("Review Mode", report.review_mode)
     summary.add_row("Score", str(report.overall_score))
     summary.add_row("Severity", Text(report.severity_label, style=_severity_style(report.severity_label)))
     summary.add_row("Passed", str(report.review_passed))

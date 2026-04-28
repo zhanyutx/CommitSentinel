@@ -14,7 +14,7 @@ The supported runtime is intentionally narrow:
 
 - `langgraph` is the only supported execution engine
 - `crewai_impl/` remains in the repository only as legacy reference code
-- LLM-backed review is optional; local heuristics and static tooling can still run when a live model is unavailable
+- Formal review requires a live LLM; tool-only mode is reserved for explicitly debugging evidence collectors
 
 ## Why CommitSentinel
 
@@ -34,7 +34,7 @@ CommitSentinel is designed to make that review step local, repeatable, scriptabl
 - Uses five specialist reviewers: logic, hallucination, security, consistency, and test coverage
 - Runs on a native LangGraph `StateGraph` with fan-out, fan-in, and durable resume support
 - Combines local static analysis with an OpenAI-compatible LLM interface
-- Falls back to tool-only review unless live LLM access is explicitly required
+- Requires a live LLM for formal review, with an explicit `--tool-only-debug` mode for evidence collector debugging
 - Preserves deleted-file semantics so analyzers do not misreport normal deletions as tool failures
 - Outputs Rich, Markdown, or JSON reports
 - Supports a human-in-the-loop checkpoint with stable `run_id` resume
@@ -54,7 +54,8 @@ CommitSentinel is designed to make that review step local, repeatable, scriptabl
 
 - Python `3.11` or `3.12`
 - Git for `--staged` and `--commit` review modes
-- Optional: `pylint`, `semgrep`, `pytest`, and an OpenAI-compatible endpoint for live LLM review
+- Required for formal review: an OpenAI-compatible endpoint for live LLM review
+- Optional: `pylint`, `semgrep`, and `pytest`
 
 ### Install From Source
 
@@ -111,9 +112,10 @@ commitsentinel review --staged --max-diff-lines 2000 --no-interactive
 | Review a patch against a target repo | `commitsentinel review --diff /tmp/fix.patch --project-root /path/to/repo` |
 | Save a stable run id | `commitsentinel review --staged --run-id my-run` |
 | Resume an interrupted run | `commitsentinel resume my-run --project-root /path/to/repo` |
-| Force live LLM review | `commitsentinel review --staged --require-llm` |
+| Live LLM review | `commitsentinel review --staged --require-llm` |
+| Debug evidence collectors without LLM | `commitsentinel review --staged --tool-only-debug` |
 | Write a Markdown report | `commitsentinel review --staged --output-format markdown --output-file report.md` |
-| DeepSeek-backed live review | `commitsentinel deepseek-review --diff /tmp/fix.patch --no-interactive` |
+| DeepSeek V4 Flash live review | `commitsentinel deepseek-review --diff /tmp/fix.patch --no-interactive` |
 
 ### Input Modes
 
@@ -141,10 +143,10 @@ Run `commitsentinel init` to generate a starter `commitsentinel.yaml`.
 
 ```yaml
 llm:
-  provider: "auto"
-  base_url: "http://localhost:11434/v1"
-  api_key: "ollama"
-  model: "qwen2.5-coder:7b"
+  provider: "deepseek"
+  base_url: "https://api.deepseek.com"
+  api_key: "${DEEPSEEK_API_KEY}"
+  model: "deepseek-v4-flash"
   structured_output_strategy: "auto"
   temperature: 0.1
   max_tokens: 2048
@@ -152,7 +154,8 @@ llm:
 review:
   verdict_threshold: 4.0
   enable_human_in_loop: true
-  require_live_llm: false
+  require_live_llm: true
+  allow_tool_only_debug: false
   output_format: "rich"
   output_file: null
   max_diff_lines: 600
@@ -169,14 +172,15 @@ tools:
 - `review.max_diff_lines` controls LLM prompt context, not the full local diff retained by analyzers
 - `--max-diff-lines` is the recommended one-off override for large staged reviews
 - `review.parallel_agents` still exists in the config model for backward compatibility, but no supported engine reads it
+- `review.allow_tool_only_debug` is only for debugging evidence collectors and marks reports as incomplete
 - `--engine crewai` is intentionally rejected; CommitSentinel is LangGraph-only
 
 ## LLM Modes
 
-CommitSentinel supports both live LLM review and tool-only fallback.
+CommitSentinel formal review requires a live LLM.
 
-- By default, if the LLM client cannot be built, the review continues with local heuristics and records a warning in the report
-- `--require-llm` turns LLM availability into a hard requirement
+- `--require-llm` is kept for existing scripts and now matches the default formal-review behavior
+- `--tool-only-debug` runs local evidence collectors without a live LLM and marks the report as `tool-only-debug`; this is not a complete review
 - `deepseek-review` loads DeepSeek credentials from environment variables and forces live review
 
 ### DeepSeek Shortcut
@@ -184,7 +188,7 @@ CommitSentinel supports both live LLM review and tool-only fallback.
 ```bash
 export DEEPSEEK_API_KEY="..."
 export DEEPSEEK_BASE_URL="https://api.deepseek.com"
-export DEEPSEEK_MODEL="deepseek-chat"
+export DEEPSEEK_MODEL="deepseek-v4-flash"
 
 commitsentinel deepseek-review \
   --diff tests/fixtures/sample_diffs/sql_injection.patch \

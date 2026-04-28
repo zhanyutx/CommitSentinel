@@ -17,6 +17,7 @@ from commitsentinel.config import (
     resolve_config_path,
     write_default_config,
 )
+from commitsentinel.constants import REVIEW_MODE_TOOL_ONLY_DEBUG, TOOL_ONLY_DEBUG_WARNING
 from commitsentinel.diff import build_diff_context
 from commitsentinel.errors import CommitSentinelError, ConfigurationError
 from commitsentinel.graph import LangGraphReviewEngine
@@ -44,16 +45,29 @@ def _apply_cli_overrides(
     output_file: str | None,
     max_diff_lines: int | None = None,
     require_live_llm: bool = False,
+    allow_tool_only_debug: bool = False,
 ) -> SentinelConfig:
+    resolved_allow_tool_only_debug = allow_tool_only_debug
+    if require_live_llm:
+        resolved_allow_tool_only_debug = False
+    resolved_require_live_llm = not resolved_allow_tool_only_debug
+
     review = config.review.model_copy(
         update={
             "output_format": output_format or config.review.output_format,
             "output_file": output_file or config.review.output_file,
             "max_diff_lines": max_diff_lines or config.review.max_diff_lines,
-            "require_live_llm": require_live_llm or config.review.require_live_llm,
+            "require_live_llm": resolved_require_live_llm,
+            "allow_tool_only_debug": resolved_allow_tool_only_debug,
         }
     )
     return config.model_copy(update={"review": review})
+
+
+def _mark_tool_only_debug_verdict(verdict) -> None:
+    verdict.review_mode = REVIEW_MODE_TOOL_ONLY_DEBUG
+    if TOOL_ONLY_DEBUG_WARNING not in verdict.tooling_warnings:
+        verdict.tooling_warnings.append(TOOL_ONLY_DEBUG_WARNING)
 
 
 def _run_review_flow(
@@ -78,21 +92,23 @@ def _run_review_flow(
 
     if run_id and engine != "langgraph":
         raise ConfigurationError("`--run-id` is only supported for the native LangGraph engine.")
+    if engine != "langgraph":
+        _resolve_engine(engine, None)
 
     llm = None
-    llm_warning = None
-    try:
-        llm = build_llm(config)
-    except Exception as exc:  # pragma: no cover - exercised in integration fallback.
-        llm_diagnostics = describe_llm_config(config, failure_stage="client_build")
-        if config.review.require_live_llm:
+    if not config.review.allow_tool_only_debug:
+        try:
+            llm = build_llm(config)
+        except Exception as exc:  # pragma: no cover - exercised in integration fallback.
+            llm_diagnostics = describe_llm_config(config, failure_stage="client_build")
             raise ConfigurationError(
                 f"Live LLM review required, but the client could not be built ({llm_diagnostics}): {exc}"
             ) from exc
-        llm_warning = (
-            "Live LLM unavailable; continuing with tool-based heuristics only "
-            f"({llm_diagnostics}): {exc}"
-        )
+        if llm is None:
+            llm_diagnostics = describe_llm_config(config, failure_stage="client_build")
+            raise ConfigurationError(
+                f"Live LLM review required, but no client was produced ({llm_diagnostics})."
+            )
 
     selected_engine = _resolve_engine(engine, llm)
     run_kwargs = {
@@ -104,8 +120,8 @@ def _run_review_flow(
     if isinstance(selected_engine, LangGraphReviewEngine):
         run_kwargs["run_id"] = run_id
     verdict = selected_engine.run_review(**run_kwargs)
-    if llm_warning and llm_warning not in verdict.tooling_warnings:
-        verdict.tooling_warnings.append(llm_warning)
+    if config.review.allow_tool_only_debug:
+        _mark_tool_only_debug_verdict(verdict)
     if isinstance(selected_engine, LangGraphReviewEngine) and selected_engine.last_run_id:
         console.print(f"[dim]LangGraph run id: {selected_engine.last_run_id}[/dim]")
 
@@ -195,9 +211,18 @@ def review(
         bool,
         typer.Option("--require-llm", help="Fail if a live LLM client cannot be built or used."),
     ] = False,
+    tool_only_debug: Annotated[
+        bool,
+        typer.Option(
+            "--tool-only-debug",
+            help="Run without a live LLM only for debugging evidence collectors; report is marked incomplete.",
+        ),
+    ] = False,
 ) -> None:
     console = Console()
     try:
+        if require_llm and tool_only_debug:
+            raise ConfigurationError("`--require-llm` and `--tool-only-debug` cannot be combined.")
         discovered_path = resolve_config_path(config_path, Path.cwd())
         config = load_config(discovered_path)
         config = _apply_cli_overrides(
@@ -206,6 +231,7 @@ def review(
             output_file=output_file,
             max_diff_lines=max_diff_lines,
             require_live_llm=require_llm,
+            allow_tool_only_debug=tool_only_debug,
         )
         _run_review_flow(
             console=console,

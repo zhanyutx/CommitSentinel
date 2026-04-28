@@ -3,8 +3,12 @@ from __future__ import annotations
 from pathlib import Path
 from uuid import uuid4
 
+import pytest
+
 from commitsentinel.config import DEFAULT_CONFIG
+from commitsentinel.constants import REVIEW_MODE_TOOL_ONLY_DEBUG, TOOL_ONLY_DEBUG_WARNING
 from commitsentinel.diff.parser import parse_diff_text
+from commitsentinel.errors import ConfigurationError
 from commitsentinel.graph.checkpoints import LangGraphRunStore
 from commitsentinel.graph.graph import LangGraphReviewEngine
 from commitsentinel.graph.nodes.human_loop import HumanInterruptPayload
@@ -57,7 +61,11 @@ def test_langgraph_engine_runs_non_interactive_end_to_end(
                 update={"pylint_enabled": False, "coverage_run_enabled": False}
             ),
             "review": DEFAULT_CONFIG.review.model_copy(
-                update={"parallel_agents": False, "verdict_threshold": 2.5}
+                update={
+                    "allow_tool_only_debug": True,
+                    "parallel_agents": False,
+                    "verdict_threshold": 2.5,
+                }
             ),
         }
     )
@@ -69,11 +77,54 @@ def test_langgraph_engine_runs_non_interactive_end_to_end(
     )
 
     assert verdict.engine == "langgraph"
+    assert verdict.review_mode == REVIEW_MODE_TOOL_ONLY_DEBUG
     assert verdict.human_context == []
     assert verdict.review_passed is False
     assert verdict.full_findings.flatten_issues()
     assert any(issue.agent == "hallucination_hunter" for issue in verdict.priority_findings)
     assert any("CommitSentinel only supports the native LangGraph engine" in warning for warning in verdict.tooling_warnings)
+    assert TOOL_ONLY_DEBUG_WARNING in verdict.tooling_warnings
+
+
+def test_langgraph_engine_fails_fast_without_llm_for_formal_review(tmp_path: Path) -> None:
+    diff_context = _build_sample_diff_context(tmp_path)
+    config = DEFAULT_CONFIG.model_copy(
+        update={
+            "tools": DEFAULT_CONFIG.tools.model_copy(
+                update={"pylint_enabled": False, "coverage_run_enabled": False}
+            )
+        }
+    )
+
+    with pytest.raises(ConfigurationError, match="Live LLM review is required for formal review"):
+        LangGraphReviewEngine(llm=None).run_review(
+            diff_context=diff_context,
+            config=config,
+            interactive=False,
+        )
+
+
+def test_langgraph_engine_ignores_legacy_require_live_llm_false_for_formal_review(
+    tmp_path: Path,
+) -> None:
+    diff_context = _build_sample_diff_context(tmp_path)
+    config = DEFAULT_CONFIG.model_copy(
+        update={
+            "tools": DEFAULT_CONFIG.tools.model_copy(
+                update={"pylint_enabled": False, "coverage_run_enabled": False}
+            ),
+            "review": DEFAULT_CONFIG.review.model_copy(
+                update={"require_live_llm": False, "allow_tool_only_debug": False}
+            ),
+        }
+    )
+
+    with pytest.raises(ConfigurationError, match="Live LLM review is required for formal review"):
+        LangGraphReviewEngine(llm=None).run_review(
+            diff_context=diff_context,
+            config=config,
+            interactive=False,
+        )
 
 
 def test_langgraph_graph_interrupts_then_resumes_after_dismiss(tmp_path: Path) -> None:
@@ -82,7 +133,8 @@ def test_langgraph_graph_interrupts_then_resumes_after_dismiss(tmp_path: Path) -
         update={
             "tools": DEFAULT_CONFIG.tools.model_copy(
                 update={"pylint_enabled": False, "coverage_run_enabled": False}
-            )
+            ),
+            "review": DEFAULT_CONFIG.review.model_copy(update={"allow_tool_only_debug": True}),
         }
     )
     engine = LangGraphReviewEngine(llm=None)
@@ -143,7 +195,8 @@ def test_langgraph_graph_interrupts_then_resumes_after_context_note(tmp_path: Pa
         update={
             "tools": DEFAULT_CONFIG.tools.model_copy(
                 update={"pylint_enabled": False, "coverage_run_enabled": False}
-            )
+            ),
+            "review": DEFAULT_CONFIG.review.model_copy(update={"allow_tool_only_debug": True}),
         }
     )
     engine = LangGraphReviewEngine(llm=None)
@@ -184,7 +237,8 @@ def test_langgraph_resume_review_restores_persisted_interrupt_from_disk(tmp_path
         update={
             "tools": DEFAULT_CONFIG.tools.model_copy(
                 update={"pylint_enabled": False, "coverage_run_enabled": False}
-            )
+            ),
+            "review": DEFAULT_CONFIG.review.model_copy(update={"allow_tool_only_debug": True}),
         }
     )
     run_id = "durable-hitl-run"
