@@ -149,7 +149,7 @@ llm:
   model: "deepseek-v4-flash"
   structured_output_strategy: "auto"
   temperature: 0.1
-  max_tokens: 2048
+  max_tokens: 4096
 
 review:
   verdict_threshold: 4.0
@@ -163,6 +163,8 @@ review:
 tools:
   semgrep_ruleset: "p/default"
   pylint_enabled: true
+  ruff_enabled: true
+  bandit_enabled: true
   coverage_run_enabled: false
 ```
 
