@@ -35,6 +35,15 @@ CONTRACT_SECTIONS = (
     "Output schema hint\n",
 )
 
+ISSUE_SCHEMA_FIELDS = (
+    '"confidence"',
+    '"source"',
+    '"evidence_type"',
+    '"suggested_fix"',
+    '"suggested_tests"',
+    '"uncertainty"',
+)
+
 
 def _diff_context(tmp_path: Path) -> DiffContext:
     return DiffContext(
@@ -149,8 +158,83 @@ def test_test_coverage_prompt_requires_complete_missing_edge_case_issues(tmp_pat
     )
 
     assert "Each missing_edge_case_tests element must be a complete Issue object" in prompt
-    assert "file, line, category, description, severity, agent" in prompt
-    assert "evidence must be a JSON array of strings" in prompt
+    for field in ISSUE_SCHEMA_FIELDS:
+        assert field in prompt
+    assert "evidence, evidence_type, and suggested_tests must be JSON arrays of strings" in prompt
     assert 'agent must be "test_coverage_assessor"' in prompt
     assert '"missing_error_path_test" or "missing_test"' in prompt
     assert "Do not emit shorthand objects" in prompt
+
+
+def test_issue_output_prompts_include_complete_issue_schema_fields(tmp_path: Path) -> None:
+    diff_context = _diff_context(tmp_path)
+    issue_prompts = [
+        build_logic_prompt(diff_context, EvidenceBundle(), LogicFindings(summary="base")),
+        build_hallucination_prompt(
+            diff_context,
+            EvidenceBundle(),
+            HallucinationFindings(summary="base"),
+        ),
+        build_consistency_prompt(
+            diff_context,
+            EvidenceBundle(),
+            ConsistencyFindings(summary="base"),
+            codebase_context=CodebaseContext(),
+            naming_patterns=NamingReport(),
+        ),
+        build_test_coverage_prompt(
+            diff_context,
+            EvidenceBundle(),
+            CoverageFindings(summary="base"),
+            function_extraction=[
+                FunctionSignature(name="calculate", file="app/service.py", line=10)
+            ],
+            coverage_map=CoverageMap(missing=["calculate"]),
+        ),
+    ]
+
+    for prompt in issue_prompts:
+        assert "Issue object fields" in prompt
+        for field in ISSUE_SCHEMA_FIELDS:
+            assert field in prompt
+
+
+def test_security_prompt_keeps_vulnerability_evidence_specific(tmp_path: Path) -> None:
+    prompt = build_security_prompt(
+        _diff_context(tmp_path),
+        EvidenceBundle(),
+        SecurityFindings(summary="base"),
+    )
+
+    assert "specific, concrete support in Vulnerability.evidence" in prompt
+
+
+def test_prompt_text_truncation_keeps_about_600_chars(tmp_path: Path) -> None:
+    retained = ("a" * 599) + "B"
+    omitted = "C" + ("d" * 120)
+    long_message = retained + omitted
+    evidence_bundle = EvidenceBundle(
+        changed_files=["app/service.py"],
+        tool_evidence=[
+            ToolEvidence(
+                source="pylint",
+                category="pylint_logic",
+                file="app/service.py",
+                line=11,
+                symbol="too-long",
+                severity="low",
+                confidence="medium",
+                message=long_message,
+            )
+        ],
+    )
+
+    prompt = build_logic_prompt(
+        _diff_context(tmp_path),
+        evidence_bundle,
+        LogicFindings(summary="base"),
+    )
+
+    assert retained in prompt
+    assert retained + "C" not in prompt
+    assert "truncated 121 chars" in prompt

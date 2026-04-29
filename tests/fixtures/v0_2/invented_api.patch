@@ -1,0 +1,9 @@
+diff --git a/app/tokens.py b/app/tokens.py
+index 2b3c4d5..6f70819 100644
+--- a/app/tokens.py
++++ b/app/tokens.py
+@@ -1,4 +1,4 @@
+ import secrets
+ def issue_token(user_id: str) -> str:
+-    return f"{user_id}:{secrets.token_urlsafe(32)}"
++    return secrets.generate_token(user_id=user_id, ttl_seconds=3600)

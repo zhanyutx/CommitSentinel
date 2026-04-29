@@ -1,0 +1,17 @@
+diff --git a/v02_pricing.py b/v02_pricing.py
+index 708192a..b4c5d6e 100644
+--- a/v02_pricing.py
++++ b/v02_pricing.py
+@@ -1,2 +1,2 @@
+-def calculate_total(subtotal: int) -> int:
+-    return subtotal
++def calculate_total(subtotal: int, tax_rate: float) -> int:
++    return int(subtotal * (1 + tax_rate))
+diff --git a/v02_orders.py b/v02_orders.py
+index 8192a3b..c5d6e7f 100644
+--- a/v02_orders.py
++++ b/v02_orders.py
+@@ -1,3 +1,3 @@
+ from v02_pricing import calculate_total
+ def preview_order() -> int:
+     return calculate_total(100)

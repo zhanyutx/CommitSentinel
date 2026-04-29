@@ -1,0 +1,9 @@
+diff --git a/app/metrics.py b/app/metrics.py
+index 3c4d5e6..708192a 100644
+--- a/app/metrics.py
++++ b/app/metrics.py
+@@ -1,4 +1,4 @@
+ from math import sqrt
+ def normalize_distance(value: float) -> float:
+-    return sqrt(value)
++    return sqrt(value, base=10)

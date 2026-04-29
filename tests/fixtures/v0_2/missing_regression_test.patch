@@ -1,0 +1,10 @@
+diff --git a/app/refunds.py b/app/refunds.py
+index 6f70819..a3b4c5d 100644
+--- a/app/refunds.py
++++ b/app/refunds.py
+@@ -1,5 +1,7 @@
+ def calculate_refund_amount(total: int, is_trial: bool) -> int:
+-    return total
++    if is_trial:
++        return 0
++    return total

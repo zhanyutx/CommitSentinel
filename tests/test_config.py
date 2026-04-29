@@ -26,10 +26,17 @@ def test_load_config_uses_defaults_without_file(monkeypatch: pytest.MonkeyPatch)
     assert config.llm.api_key == "deepseek-secret"
     assert config.llm.model == "deepseek-v4-flash"
     assert config.llm.structured_output_strategy == "auto"
+    assert config.llm.max_tokens == 4096
+    assert DEFAULT_CONFIG.llm.max_tokens == 4096
     assert config.review.max_diff_lines == 600
     assert config.review.output_format == "rich"
     assert config.review.require_live_llm is True
     assert config.review.allow_tool_only_debug is False
+    assert config.tools.pylint_enabled is True
+    assert config.tools.ruff_enabled is True
+    assert config.tools.bandit_enabled is True
+    assert DEFAULT_CONFIG.tools.ruff_enabled is True
+    assert DEFAULT_CONFIG.tools.bandit_enabled is True
 
 
 def test_load_config_env_api_key_overrides_file(

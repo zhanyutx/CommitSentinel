@@ -30,6 +30,8 @@ from commitsentinel.models.evidence import (
     ToolEvidence,
 )
 from commitsentinel.models.findings import LogicFindings
+from commitsentinel.tools.bandit_tools import BanditIssue, BanditReport
+from commitsentinel.tools.ruff_tools import RuffMessage, RuffReport
 from commitsentinel.tools.semgrep_tools import SemgrepReport
 
 
@@ -37,7 +39,12 @@ def _config_without_external_collectors():
     return DEFAULT_CONFIG.model_copy(
         update={
             "tools": DEFAULT_CONFIG.tools.model_copy(
-                update={"pylint_enabled": False, "coverage_run_enabled": False}
+                update={
+                    "pylint_enabled": False,
+                    "ruff_enabled": False,
+                    "bandit_enabled": False,
+                    "coverage_run_enabled": False,
+                }
             ),
         }
     )
@@ -248,6 +255,180 @@ def test_build_evidence_bundle_records_collector_failures(
     bundle = build_evidence_bundle(diff_context, _config_without_external_collectors())
 
     assert any("Evidence collector `pylint` failed: boom" in item for item in bundle.warnings)
+
+
+def test_collect_ruff_and_bandit_disabled_switches_skip_tools(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    diff_context = DiffContext(
+        changed_files=[
+            ChangedFile(
+                path="sample.py",
+                language="python",
+                additions=["import os"],
+                added_line_numbers=[1],
+                full_new_content="import os\n",
+            )
+        ],
+        raw_diff="diff --git a/sample.py b/sample.py",
+        project_root=tmp_path,
+        source="patch",
+    )
+    config = DEFAULT_CONFIG.model_copy(
+        update={
+            "tools": DEFAULT_CONFIG.tools.model_copy(
+                update={"ruff_enabled": False, "bandit_enabled": False}
+            )
+        }
+    )
+    monkeypatch.setattr(
+        evidence_collectors,
+        "run_ruff",
+        lambda *args, **kwargs: pytest.fail("run_ruff should not be called"),
+    )
+    monkeypatch.setattr(
+        evidence_collectors,
+        "run_bandit",
+        lambda *args, **kwargs: pytest.fail("run_bandit should not be called"),
+    )
+
+    ruff_result = evidence_collectors.collect_ruff_evidence(diff_context, config)
+    bandit_result = evidence_collectors.collect_bandit_evidence(diff_context, config)
+
+    assert ruff_result.tool_evidence == []
+    assert ruff_result.warnings == []
+    assert bandit_result.tool_evidence == []
+    assert bandit_result.warnings == []
+
+
+def test_collect_ruff_and_bandit_evidence_normalizes_tool_reports(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    diff_context = DiffContext(
+        changed_files=[
+            ChangedFile(
+                path="sample.py",
+                language="python",
+                additions=["import os", "password = 'secret'"],
+                added_line_numbers=[1, 2],
+                full_new_content="import os\npassword = 'secret'\n",
+            )
+        ],
+        raw_diff="diff --git a/sample.py b/sample.py",
+        project_root=tmp_path,
+        source="patch",
+    )
+    monkeypatch.setattr(
+        evidence_collectors,
+        "run_ruff",
+        lambda *args, **kwargs: RuffReport(
+            messages=[
+                RuffMessage(
+                    path="sample.py",
+                    line=1,
+                    code="F401",
+                    message="`os` imported but unused",
+                    url="https://docs.astral.sh/ruff/rules/unused-import/",
+                )
+            ]
+        ),
+    )
+    monkeypatch.setattr(
+        evidence_collectors,
+        "run_bandit",
+        lambda *args, **kwargs: BanditReport(
+            issues=[
+                BanditIssue(
+                    path="sample.py",
+                    line=2,
+                    test_id="B105",
+                    test_name="hardcoded_password_string",
+                    issue_text="Possible hardcoded password",
+                    severity="LOW",
+                    confidence="HIGH",
+                    code="2 password = 'secret'\n",
+                )
+            ]
+        ),
+    )
+
+    ruff_result = evidence_collectors.collect_ruff_evidence(diff_context, DEFAULT_CONFIG)
+    bandit_result = evidence_collectors.collect_bandit_evidence(diff_context, DEFAULT_CONFIG)
+
+    assert ruff_result.tool_evidence == [
+        ToolEvidence(
+            source="ruff",
+            category="lint",
+            file="sample.py",
+            line=1,
+            symbol="F401",
+            severity="low",
+            confidence="high",
+            message="`os` imported but unused",
+            evidence=["F401", "`os` imported but unused", "import os"],
+            raw_code="import os",
+            url="https://docs.astral.sh/ruff/rules/unused-import/",
+        )
+    ]
+    assert bandit_result.tool_evidence == [
+        ToolEvidence(
+            source="bandit",
+            category="security",
+            file="sample.py",
+            line=2,
+            symbol="B105",
+            severity="low",
+            confidence="high",
+            message="Possible hardcoded password",
+            evidence=[
+                "B105",
+                "hardcoded_password_string",
+                "Possible hardcoded password",
+                "2 password = 'secret'",
+            ],
+            raw_code="2 password = 'secret'",
+        )
+    ]
+
+
+def test_build_evidence_bundle_merges_ruff_and_bandit_tool_evidence(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    diff_context = DiffContext(
+        changed_files=[ChangedFile(path="sample.py", language="python")],
+        raw_diff="diff --git a/sample.py b/sample.py",
+        project_root=tmp_path,
+        source="patch",
+    )
+
+    monkeypatch.setattr(
+        "commitsentinel.graph.nodes.evidence.collect_ruff_evidence",
+        lambda *args, **kwargs: evidence_collectors.EvidenceCollectionResult(
+            tool_evidence=[
+                ToolEvidence(source="ruff", category="lint", file="sample.py", symbol="F401")
+            ]
+        ),
+    )
+    monkeypatch.setattr(
+        "commitsentinel.graph.nodes.evidence.collect_bandit_evidence",
+        lambda *args, **kwargs: evidence_collectors.EvidenceCollectionResult(
+            tool_evidence=[
+                ToolEvidence(
+                    source="bandit",
+                    category="security",
+                    file="sample.py",
+                    symbol="B105",
+                )
+            ]
+        ),
+    )
+
+    bundle = build_evidence_bundle(diff_context, _config_without_external_collectors())
+
+    assert [item.source for item in bundle.tool_evidence] == ["ruff", "bandit"]
 
 
 def test_graph_runs_evidence_collection_before_specialists_and_passes_bundle(

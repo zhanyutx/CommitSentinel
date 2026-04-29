@@ -1,0 +1,12 @@
+diff --git a/app/settings.py b/app/settings.py
+index 5e6f708..92a3b4c 100644
+--- a/app/settings.py
++++ b/app/settings.py
+@@ -1,6 +1,6 @@
+ def parse_timeout(raw: str) -> int:
+     try:
+         return int(raw)
+-    except ValueError as exc:
+-        raise ValueError("timeout must be an integer") from exc
++    except ValueError:
++        return 30
