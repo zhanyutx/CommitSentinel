@@ -2,7 +2,7 @@
 
 [中文说明](./README.zh-CN.md)
 
-CommitSentinel is a local-first CLI for reviewing Python code changes with a LangGraph-native specialist pipeline. It is built for AI-assisted development workflows and targets the failures that ordinary linting often misses: hallucinated APIs, logic regressions, insecure patterns, codebase inconsistency, and missing tests.
+CommitSentinel is a local-first CLI for reviewing Python code changes with a LangGraph-native, LLM-required, evidence-driven specialist pipeline. It is built for AI-assisted development workflows and targets the failures that ordinary linting often misses: hallucinated APIs, logic regressions, insecure patterns, codebase inconsistency, and missing tests.
 
 ## Project Description
 
@@ -32,21 +32,24 @@ CommitSentinel is designed to make that review step local, repeatable, scriptabl
 
 - Reviews `--staged`, `--commit`, or `--diff` inputs from a single CLI
 - Uses five specialist reviewers: logic, hallucination, security, consistency, and test coverage
-- Runs on a native LangGraph `StateGraph` with fan-out, fan-in, and durable resume support
-- Combines local static analysis with an OpenAI-compatible LLM interface
+- Runs on a native LangGraph `StateGraph` with fan-out, fan-in, durable resume support, conditional Stage 2 escalation, and bounded Deep-Dive review
+- Collects deterministic evidence before LLM review through a shared `EvidenceBundle`
+- Normalizes existing analyzer evidence plus optional Ruff and Bandit signals; tools provide evidence, not final authority
+- Produces provenance-rich findings with confidence, source, evidence type, suggested fixes/tests, and uncertainty fields
 - Requires a live LLM for formal review, with an explicit `--tool-only-debug` mode for evidence collector debugging
 - Preserves deleted-file semantics so analyzers do not misreport normal deletions as tool failures
-- Outputs Rich, Markdown, or JSON reports
+- Outputs Rich, Markdown, or JSON reports, including Stage 2 / Deep-Dive metadata when escalation runs
 - Supports a human-in-the-loop checkpoint with stable `run_id` resume
 
 ## How It Works
 
 1. CommitSentinel parses a staged diff, commit, or patch file into a normalized `DiffContext`.
 2. It reconstructs full file context where possible so analyzers can inspect the real post-change file, not just added lines.
-3. LangGraph fans out to five specialist review nodes in parallel.
-4. Each specialist gathers local tool evidence and, when configured, structured LLM findings.
-5. A human review checkpoint can interrupt the run and later resume from disk-backed checkpoints.
-6. A final verdict node scores, merges, and formats findings into a report.
+3. LangGraph collects deterministic evidence first, then fans out to five specialist review nodes in parallel.
+4. Each specialist receives the shared evidence bundle and returns structured LLM findings with provenance.
+5. An escalation gate decides whether high-risk, uncertain, cross-file, or convergent findings need bounded Stage 2 Deep-Dive.
+6. A human review checkpoint can interrupt the run and later resume from disk-backed checkpoints.
+7. A final verdict node scores, merges, and formats findings into a report.
 
 ## Installation
 
@@ -55,7 +58,7 @@ CommitSentinel is designed to make that review step local, repeatable, scriptabl
 - Python `3.11` or `3.12`
 - Git for `--staged` and `--commit` review modes
 - Required for formal review: an OpenAI-compatible endpoint for live LLM review
-- Optional: `pylint`, `semgrep`, and `pytest`
+- Optional review tools: `pylint`, `semgrep`, `ruff`, `bandit`, and `pytest` for local test signals
 
 ### Install From Source
 
@@ -69,7 +72,7 @@ pip install -e .
 
 | Extra | Purpose |
 | --- | --- |
-| `.[review-tools]` | Installs optional `pylint` and `semgrep` analyzers |
+| `.[review-tools]` | Installs optional `pylint`, `semgrep`, `ruff`, and `bandit` analyzers |
 | `.[test]` | Installs `pytest` and test helpers |
 | `.[dev]` | Installs the full development dependency set for this repository |
 
@@ -236,8 +239,10 @@ commitsentinel.example.yaml  Safe example config; copy to ignored commitsentinel
 
 ## Documentation
 
-This public source tree keeps detailed local planning and research notes out of git. The README, inline help, tests, and `crewai_impl/README.md` are the maintained public documentation for now.
+- `docs/llm_required_v0_2_plan/`: v0.2 implementation notes for the completed LLM-required, evidence-driven review engine upgrade.
+- `docs/llm_required_v0_3_plan/`: planning docs for the next product-grade iteration; this is a future plan, not completed implementation.
+- README, inline help, tests, and `crewai_impl/README.md` remain the maintained public documentation surfaces.
 
 ## Project Status
 
-CommitSentinel is actively centered on the LangGraph runtime. The repository still contains some legacy experimental files for historical context, but the supported production path is the native LangGraph engine exposed through the `commitsentinel` CLI.
+CommitSentinel v0.2 is complete: formal reviews require live LLM judgment, deterministic collectors feed a shared evidence layer, findings carry provenance, and the LangGraph pipeline can escalate selected reviews into bounded Deep-Dive analysis. The repository still contains some legacy experimental files for historical context, but the supported production path is the native LangGraph engine exposed through the `commitsentinel` CLI.

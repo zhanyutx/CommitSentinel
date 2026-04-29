@@ -2,7 +2,7 @@
 
 [English README](./README.md)
 
-CommitSentinel 是一个本地优先的 Python 代码变更审查 CLI。它基于 LangGraph 原生多专家流水线，面向 AI 辅助开发场景，重点捕捉传统 lint 往往难以及时发现的问题，例如幻觉 API、逻辑回归、不安全实现、与现有代码不一致，以及测试覆盖缺失。
+CommitSentinel 是一个本地优先的 Python 代码变更审查 CLI。它基于 LangGraph 原生、LLM-required、evidence-driven 的多专家流水线，面向 AI 辅助开发场景，重点捕捉传统 lint 往往难以及时发现的问题，例如幻觉 API、逻辑回归、不安全实现、与现有代码不一致，以及测试覆盖缺失。
 
 ## 项目描述
 
@@ -32,21 +32,24 @@ CommitSentinel 的目标就是把这一步审查变成本地可执行、可重�
 
 - 统一 CLI，支持 `--staged`、`--commit`、`--diff` 三种输入
 - 内置 5 个 specialist reviewer：逻辑、幻觉、安全、一致性、测试覆盖
-- 基于原生 LangGraph `StateGraph`，支持 fan-out / fan-in 和可恢复执行
-- 结合本地静态分析与 OpenAI 兼容接口的 LLM 能力
+- 基于原生 LangGraph `StateGraph`，支持 fan-out / fan-in、可恢复执行、条件 Stage 2 升级，以及 bounded Deep-Dive 审查
+- 在 LLM 审查前先收集确定性证据，并统一放入共享 `EvidenceBundle`
+- 统一现有分析器证据，并接入可选 Ruff / Bandit 信号；工具只提供 evidence，不直接作为最终裁决
+- findings 带有 provenance 字段：confidence、source、evidence type、suggested fixes/tests 和 uncertainty
 - 正式审查默认要求在线 LLM，并提供明确的 `--tool-only-debug` 模式用于调试 evidence collectors
 - 显式保留 deleted-file 语义，避免分析器把正常删除误判成工具失败
-- 支持 Rich、Markdown、JSON 三种输出
+- 支持 Rich、Markdown、JSON 三种输出，并在触发升级时展示 Stage 2 / Deep-Dive 元数据
 - 支持人机交互检查点和稳定 `run_id` 恢复
 
 ## 工作原理
 
 1. CommitSentinel 先把 staged diff、commit 或 patch 解析为统一的 `DiffContext`。
 2. 在可能的情况下补全完整文件上下文，让分析器看到真实的 post-change 文件，而不是只看新增行。
-3. LangGraph 将 5 个 specialist 节点并行展开执行。
-4. 每个 specialist 同时收集本地工具证据，并在配置可用时发起结构化 LLM 审查。
-5. 人工检查点可以中断流程，稍后再从磁盘持久化的 checkpoint 恢复。
-6. 最终 verdict 节点负责评分、合并、排序并格式化输出。
+3. LangGraph 先收集确定性 evidence，再并行展开 5 个 specialist 节点。
+4. 每个 specialist 读取共享 evidence bundle，并输出带 provenance 的结构化 LLM findings。
+5. Escalation gate 会判断高风险、不确定、跨文件或多 reviewer 聚合的问题是否需要 bounded Stage 2 Deep-Dive。
+6. 人工检查点可以中断流程，稍后再从磁盘持久化的 checkpoint 恢复。
+7. 最终 verdict 节点负责评分、合并、排序并格式化输出。
 
 ## 安装
 
@@ -55,7 +58,7 @@ CommitSentinel 的目标就是把这一步审查变成本地可执行、可重�
 - Python `3.11` 或 `3.12`
 - 使用 `--staged` 和 `--commit` 时需要 Git
 - 正式审查需要：可访问的 OpenAI 兼容模型端点
-- 可选：`pylint`、`semgrep`、`pytest`
+- 可选审查工具：`pylint`、`semgrep`、`ruff`、`bandit`，以及用于测试信号的 `pytest`
 
 ### 从源码安装
 
@@ -69,7 +72,7 @@ pip install -e .
 
 | 扩展依赖 | 作用 |
 | --- | --- |
-| `.[review-tools]` | 安装可选的 `pylint` 与 `semgrep` |
+| `.[review-tools]` | 安装可选的 `pylint`、`semgrep`、`ruff` 与 `bandit` |
 | `.[test]` | 安装 `pytest` 与测试辅助依赖 |
 | `.[dev]` | 安装当前仓库开发所需的完整依赖集 |
 
@@ -236,8 +239,10 @@ commitsentinel.example.yaml  安全配置模板；复制为被忽略的 commitse
 
 ## 更多文档
 
-当前公开源码树不会提交详细的本地规划和调研资料。README、CLI 内置帮助、测试以及 `crewai_impl/README.md` 暂时作为公开维护文档。
+- `docs/llm_required_v0_2_plan/`：v0.2 已完成的 LLM-required、evidence-driven 审查引擎升级实施记录。
+- `docs/llm_required_v0_3_plan/`：下一轮产品化增强的规划文档；这是未来计划，不代表已完成实现。
+- README、CLI 内置帮助、测试以及 `crewai_impl/README.md` 仍是当前公开维护文档入口。
 
 ## 项目状态
 
-CommitSentinel 当前明确以 LangGraph 运行时为核心。仓库里仍保留部分历史实验文件，主要用于记录设计演进，但真正受支持、面向实际使用的路径只有通过 `commitsentinel` CLI 暴露出来的原生 LangGraph 引擎。
+CommitSentinel v0.2 已完成：正式审查要求在线 LLM 判断，确定性 collectors 统一写入 evidence 层，findings 带 provenance，LangGraph 流水线可按需升级到 bounded Deep-Dive 分析。仓库里仍保留部分历史实验文件，主要用于记录设计演进，但真正受支持、面向实际使用的路径只有通过 `commitsentinel` CLI 暴露出来的原生 LangGraph 引擎。
