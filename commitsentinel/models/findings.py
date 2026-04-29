@@ -35,8 +35,14 @@ class Issue(BaseModel):
     agent: str
     evidence: list[str] = Field(default_factory=list)
     related_agents: list[str] = Field(default_factory=list)
+    confidence: Literal["high", "medium", "low"] = "medium"
+    source: Literal["deterministic", "tool", "llm", "hybrid"] = "llm"
+    evidence_type: list[str] = Field(default_factory=list)
+    suggested_fix: str | None = None
+    suggested_tests: list[str] = Field(default_factory=list)
+    uncertainty: str | None = None
 
-    @field_validator("evidence", "related_agents", mode="before")
+    @field_validator("evidence", "related_agents", "evidence_type", "suggested_tests", mode="before")
     @classmethod
     def normalize_string_lists(cls, value: Any) -> list[str]:
         return _normalize_string_list(value)
@@ -155,6 +161,8 @@ def _normalize_issue_payload(item: Any, *, agent: str, category: str) -> Any:
     normalized.setdefault("severity", Severity.LOW)
     normalized["agent"] = agent
     normalized["evidence"] = _normalize_string_list(normalized.get("evidence"))
+    normalized["evidence_type"] = _normalize_string_list(normalized.get("evidence_type"))
+    normalized["suggested_tests"] = _normalize_string_list(normalized.get("suggested_tests"))
     return normalized
 
 
@@ -199,6 +207,8 @@ def _normalize_test_coverage_issue_payload(item: Any) -> Any:
     normalized.setdefault("severity", Severity.MEDIUM)
     normalized["agent"] = "test_coverage_assessor"
     normalized["evidence"] = _normalize_string_list(normalized.get("evidence"))
+    normalized["evidence_type"] = _normalize_string_list(normalized.get("evidence_type"))
+    normalized["suggested_tests"] = _normalize_string_list(normalized.get("suggested_tests"))
     return normalized
 
 

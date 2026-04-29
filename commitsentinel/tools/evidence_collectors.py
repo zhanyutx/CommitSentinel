@@ -7,7 +7,12 @@ from dataclasses import dataclass, field
 
 from commitsentinel.config import SentinelConfig
 from commitsentinel.diff.models import ChangedFile, DiffContext
-from commitsentinel.models.evidence import EvidenceSeverity, TestSignal, ToolEvidence
+from commitsentinel.models.evidence import (
+    EvidenceConfidence,
+    EvidenceSeverity,
+    TestSignal,
+    ToolEvidence,
+)
 from commitsentinel.tools.coverage_tools import (
     assess_error_path_test_gap,
     changed_function_names_from_file,
@@ -15,8 +20,10 @@ from commitsentinel.tools.coverage_tools import (
     find_existing_tests,
     run_coverage_check,
 )
+from commitsentinel.tools.bandit_tools import BanditIssue, run_bandit
 from commitsentinel.tools.import_checker import check_imports
 from commitsentinel.tools.pylint_tools import LintMessage, execute_pylint
+from commitsentinel.tools.ruff_tools import RuffMessage, run_ruff
 from commitsentinel.tools.secret_scanner import scan_for_secrets
 from commitsentinel.tools.semgrep_tools import run_semgrep
 from commitsentinel.tools.signature_checker import (
@@ -55,6 +62,28 @@ def collect_pylint_evidence(
     return result
 
 
+def collect_ruff_evidence(
+    diff_context: DiffContext,
+    config: SentinelConfig,
+) -> EvidenceCollectionResult:
+    """Collect Ruff lint output as non-authoritative lint evidence."""
+    if not config.tools.ruff_enabled:
+        return EvidenceCollectionResult()
+
+    result = EvidenceCollectionResult()
+    for changed_file in _iter_python_post_images(diff_context):
+        report = run_ruff(
+            diff_context.project_root / changed_file.path,
+            deleted=changed_file.is_deleted,
+        )
+        result.warnings.extend(report.warnings)
+        result.tool_evidence.extend(
+            _ruff_message_to_evidence(changed_file, message)
+            for message in report.messages
+        )
+    return result
+
+
 def collect_semgrep_evidence(
     diff_context: DiffContext,
     config: SentinelConfig,
@@ -86,6 +115,28 @@ def collect_semgrep_evidence(
             )
 
         result.tool_evidence.extend(_security_pattern_evidence(changed_file))
+    return result
+
+
+def collect_bandit_evidence(
+    diff_context: DiffContext,
+    config: SentinelConfig,
+) -> EvidenceCollectionResult:
+    """Collect Bandit output as non-authoritative security evidence."""
+    if not config.tools.bandit_enabled:
+        return EvidenceCollectionResult()
+
+    result = EvidenceCollectionResult()
+    for changed_file in _iter_python_post_images(diff_context):
+        report = run_bandit(
+            diff_context.project_root / changed_file.path,
+            deleted=changed_file.is_deleted,
+        )
+        result.warnings.extend(report.warnings)
+        result.tool_evidence.extend(
+            _bandit_issue_to_evidence(changed_file, issue)
+            for issue in report.issues
+        )
     return result
 
 
@@ -279,6 +330,53 @@ def _pylint_message_to_evidence(changed_file: ChangedFile, message: LintMessage)
     )
 
 
+def _ruff_message_to_evidence(changed_file: ChangedFile, message: RuffMessage) -> ToolEvidence:
+    evidence = [item for item in (message.code, message.message) if item]
+    source_line = _lookup_source_line(changed_file, message.line)
+    if source_line:
+        evidence.append(source_line)
+    return ToolEvidence(
+        source="ruff",
+        category="lint",
+        file=changed_file.path,
+        line=message.line,
+        symbol=message.code,
+        severity=_ruff_severity(message.code),
+        confidence="high",
+        message=message.message or message.code,
+        evidence=evidence,
+        raw_code=source_line or None,
+        url=message.url,
+    )
+
+
+def _bandit_issue_to_evidence(changed_file: ChangedFile, issue: BanditIssue) -> ToolEvidence:
+    raw_code = (issue.code or "").strip() or _lookup_source_line(changed_file, issue.line)
+    evidence = [
+        item
+        for item in (
+            issue.test_id,
+            issue.test_name,
+            issue.issue_text,
+            raw_code,
+        )
+        if item
+    ]
+    return ToolEvidence(
+        source="bandit",
+        category="security",
+        file=changed_file.path,
+        line=issue.line,
+        symbol=issue.test_id,
+        severity=_bandit_severity(issue.severity),
+        confidence=_bandit_confidence(issue.confidence),
+        message=issue.issue_text or issue.test_name or issue.test_id,
+        evidence=evidence,
+        raw_code=raw_code or None,
+        url=issue.more_info,
+    )
+
+
 def _security_pattern_evidence(changed_file: ChangedFile) -> list[ToolEvidence]:
     evidence: list[ToolEvidence] = []
     for line_number, line in zip(changed_file.added_line_numbers, changed_file.additions):
@@ -364,6 +462,12 @@ def _pylint_severity(message_id: str) -> EvidenceSeverity:
     return "info"
 
 
+def _ruff_severity(code: str) -> EvidenceSeverity:
+    if code in {"E999", "F821", "F822", "F823"}:
+        return "medium"
+    return "low"
+
+
 def _semgrep_severity(raw: str) -> EvidenceSeverity:
     normalized = raw.upper()
     if normalized == "CRITICAL":
@@ -375,3 +479,23 @@ def _semgrep_severity(raw: str) -> EvidenceSeverity:
     if normalized == "INFO":
         return "info"
     return "low"
+
+
+def _bandit_severity(raw: str) -> EvidenceSeverity:
+    normalized = raw.upper()
+    if normalized == "HIGH":
+        return "high"
+    if normalized == "MEDIUM":
+        return "medium"
+    if normalized == "LOW":
+        return "low"
+    return "info"
+
+
+def _bandit_confidence(raw: str) -> EvidenceConfidence:
+    normalized = raw.lower()
+    if normalized == "high":
+        return "high"
+    if normalized == "low":
+        return "low"
+    return "medium"

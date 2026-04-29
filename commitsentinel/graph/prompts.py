@@ -10,12 +10,24 @@ from pydantic import BaseModel
 
 from commitsentinel.diff.models import DiffContext
 from commitsentinel.models.evidence import EvidenceBundle
+from commitsentinel.models.escalation import EscalationDecision
+from commitsentinel.models.findings import AllFindings
 
 _MAX_CHANGED_FILES = 20
 _MAX_EVIDENCE_ITEMS = 8
 _MAX_WARNINGS = 8
-_MAX_TEXT_CHARS = 360
+_MAX_TEXT_CHARS = 600
 _MAX_DIFF_CHARS = 12_000
+
+_ISSUE_SCHEMA_HINT = (
+    'Issue object fields: {"file": string, "line": integer|null, "category": string, '
+    '"description": string, "severity": "CRITICAL|HIGH|MEDIUM|LOW|INFO", '
+    '"agent": string, "evidence": string[], "confidence": "high|medium|low", '
+    '"source": "deterministic|tool|llm|hybrid", "evidence_type": string[], '
+    '"suggested_fix": string|null, "suggested_tests": string[], '
+    '"uncertainty": string|null}. Emit all fields for each Issue. '
+    "evidence, evidence_type, and suggested_tests must be JSON arrays of strings."
+)
 
 
 def build_logic_prompt(
@@ -50,7 +62,8 @@ def build_logic_prompt(
         ),
         output_schema_hint=(
             'Return only JSON matching LogicFindings: {"issues": [], "confidence": 0.0, '
-            '"summary": "", "warnings": []}. Put concrete support in each Issue.evidence.'
+            '"summary": "", "warnings": []}. Each issues element must be a complete Issue. '
+            f"{_ISSUE_SCHEMA_HINT} Put concrete support in each Issue.evidence."
         ),
         diff_context=diff_context,
         evidence_bundle=evidence_bundle,
@@ -91,6 +104,8 @@ def build_hallucination_prompt(
         output_schema_hint=(
             'Return only JSON matching HallucinationFindings: {"hallucinated_apis": [], '
             '"suspicious_patterns": [], "confidence": 0.0, "summary": "", "warnings": []}. '
+            "Each suspicious_patterns element must be a complete Issue. "
+            f"{_ISSUE_SCHEMA_HINT} "
             "For hallucinated_apis, cite the evidence source in reason or suggested_signature "
             "because that schema item has no evidence list."
         ),
@@ -135,8 +150,8 @@ def build_security_prompt(
         output_schema_hint=(
             'Return only JSON matching SecurityFindings: {"vulnerabilities": [], '
             '"secrets_detected": [], "confidence": 0.0, "summary": "", "warnings": []}. '
-            "Put concrete support in Vulnerability.evidence; for SecretLeak, the preview/file/line "
-            "must be the evidence."
+            "Put specific, concrete support in Vulnerability.evidence; for SecretLeak, the "
+            "preview/file/line must be the evidence."
         ),
         diff_context=diff_context,
         evidence_bundle=evidence_bundle,
@@ -182,6 +197,8 @@ def build_consistency_prompt(
         output_schema_hint=(
             'Return only JSON matching ConsistencyFindings: {"style_violations": [], '
             '"pattern_conflicts": [], "confidence": 0.0, "summary": "", "warnings": []}. '
+            "Each style_violations and pattern_conflicts element must be a complete Issue. "
+            f"{_ISSUE_SCHEMA_HINT} "
             "Put local repo support in each Issue.evidence."
         ),
         diff_context=diff_context,
@@ -236,8 +253,7 @@ def build_test_coverage_prompt(
             'Return only JSON matching TestCoverageFindings: {"untested_functions": [], '
             '"missing_edge_case_tests": [], "coverage_delta_estimate": "", "confidence": 0.0, '
             '"summary": "", "warnings": []}. Each missing_edge_case_tests element must be a '
-            'complete Issue object with file, line, category, description, severity, agent, '
-            'and evidence. evidence must be a JSON array of strings, never a single string or object. '
+            f"complete Issue object. {_ISSUE_SCHEMA_HINT} "
             'agent must be "test_coverage_assessor"; category should usually be '
             '"missing_error_path_test" or "missing_test". Do not emit shorthand objects. '
             "Prefer missing_edge_case_tests with Issue.evidence; "
@@ -252,6 +268,83 @@ def build_test_coverage_prompt(
             "Function extraction": function_extraction,
             "Coverage map": coverage_map,
         },
+    )
+
+
+def build_deep_dive_prompt(
+    diff_context: DiffContext,
+    evidence_bundle: EvidenceBundle | None,
+    stage1_findings: AllFindings,
+    escalation_decision: EscalationDecision,
+) -> str:
+    focus_files = escalation_decision.focus_files or [
+        item.path for item in diff_context.changed_files[:_MAX_CHANGED_FILES]
+    ]
+    focus_symbols = escalation_decision.focus_symbols
+    payloads = [
+        f"Review diff context:\n{_format_diff_context(diff_context)}",
+        "EvidenceBundle JSON fragment (compressed; empty object means no collected evidence):\n"
+        f"{_json_fragment(_compact_evidence_bundle(evidence_bundle))}",
+        f"Stage 1 findings JSON fragment:\n{_json_fragment(stage1_findings)}",
+        f"EscalationDecision JSON fragment:\n{_json_fragment(escalation_decision)}",
+    ]
+
+    return "\n\n".join(
+        [
+            "Role\nCommitSentinel Stage 2 Deep-Dive Agent.",
+            (
+                "Bounded scope\n"
+                "- Do not scan whole repo.\n"
+                "- Use only the provided review diff, EvidenceBundle, Stage 1 findings, and "
+                "EscalationDecision focus files/focus symbols.\n"
+                f"- Focus files: {_compact_value(focus_files) or 'None.'}\n"
+                f"- Focus symbols: {_compact_value(focus_symbols) or 'None.'}\n"
+                "- If a file or symbol is not in the focus set, discuss it only when the "
+                "provided EvidenceBundle or review diff directly traces it to a focus item."
+            ),
+            (
+                "Inputs\n"
+                "- Bounded review diff only; do not infer from repository files not shown here.\n"
+                "- Compressed EvidenceBundle with tool, behavior, callsite, and test signals.\n"
+                "- Stage 1 findings from the specialist agents.\n"
+                "- EscalationDecision with reason, triggers, focus files, and focus symbols."
+            ),
+            (
+                "Must confirm/downgrade/add only narrowly scoped findings\n"
+                "- Confirm Stage 1 findings only when the supplied evidence supports the same "
+                "root cause.\n"
+                "- Downgrade Stage 1 findings by listing their stable identifier or short "
+                "description in downgraded_findings; do not delete Stage 1 findings.\n"
+                "- Add a new finding only when it is tightly tied to the focus files/symbols "
+                "and backed by concrete supplied evidence.\n"
+                "- Prefer one root-cause finding over duplicate symptoms."
+            ),
+            (
+                "Evidence rules\n"
+                "- Every confirmed_findings Issue must cite concrete evidence from the review "
+                "diff, EvidenceBundle, Stage 1 finding evidence, or escalation trace.\n"
+                "- Do not use Stage 1 conclusions alone as proof; cite the underlying diff, "
+                "tool, callsite, behavior, or test evidence.\n"
+                "- Put unresolved assumptions in uncertainties instead of turning them into "
+                "confirmed findings.\n"
+                '- Use agent "deep_dive" for confirmed_findings unless preserving a more '
+                "specific already-confirmed agent is essential.\n"
+                '- Use source "hybrid" when combining tool/diff evidence with LLM reasoning, '
+                'or source "llm" only when the evidence is solely in the provided text.\n'
+                "- Set confidence explicitly to high, medium, or low."
+            ),
+            (
+                "Output schema hint\n"
+                'Return only JSON matching DeepDiveFindings: {"focus_files": [], '
+                '"focus_symbols": [], "root_cause_hypothesis": "", '
+                '"confirmed_findings": [], "downgraded_findings": [], '
+                '"cross_file_trace": [], "reproduction_hints": [], "suggested_tests": [], '
+                '"suggested_fixes": [], "uncertainties": [], "warnings": []}. '
+                "Each confirmed_findings element must be a complete Issue. "
+                f"{_ISSUE_SCHEMA_HINT}"
+            ),
+            "Input payloads\n" + "\n\n".join(payloads),
+        ]
     )
 
 
@@ -369,10 +462,10 @@ def _format_changed_file(item: Any) -> str:
     return f"{item.path}{suffix}"
 
 
-def _compact_evidence_bundle(evidence_bundle: EvidenceBundle | None) -> dict[str, Any]:
+def _compact_evidence_bundle(evidence_bundle: EvidenceBundle | None) -> EvidenceBundle | dict[str, Any]:
     if evidence_bundle is None:
         return {}
-    return _compact_model(evidence_bundle)
+    return evidence_bundle
 
 
 def _json_fragment(value: Any) -> str:

@@ -14,7 +14,9 @@ from commitsentinel.models.evidence import EvidenceBundle
 from commitsentinel.tools.evidence_collectors import (
     EvidenceCollectionResult,
     collect_api_compat_evidence,
+    collect_bandit_evidence,
     collect_pylint_evidence,
+    collect_ruff_evidence,
     collect_secret_evidence,
     collect_semgrep_evidence,
     collect_test_evidence,
@@ -29,7 +31,9 @@ def build_evidence_bundle(diff_context: DiffContext, config: SentinelConfig) -> 
     )
     collectors = (
         ("pylint", lambda: collect_pylint_evidence(diff_context, config)),
+        ("ruff", lambda: collect_ruff_evidence(diff_context, config)),
         ("semgrep", lambda: collect_semgrep_evidence(diff_context, config)),
+        ("bandit", lambda: collect_bandit_evidence(diff_context, config)),
         ("secret_scanner", lambda: collect_secret_evidence(diff_context)),
         ("api_compat", lambda: collect_api_compat_evidence(diff_context)),
         ("test_coverage", lambda: collect_test_evidence(diff_context, config)),

@@ -18,6 +18,8 @@ from commitsentinel.models.evidence import (
     TestSignal,
     ToolEvidence,
 )
+from commitsentinel.models.deep_dive import DeepDiveFindings
+from commitsentinel.models.escalation import EscalationDecision
 from commitsentinel.models.verdict import VerdictReport
 
 __all__ = [
@@ -25,6 +27,8 @@ __all__ = [
     "BehaviorChange",
     "CallsiteImpact",
     "ConsistencyFindings",
+    "DeepDiveFindings",
+    "EscalationDecision",
     "EvidenceBundle",
     "HallucinationFindings",
     "Issue",

@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import json
 import re
-from typing import TypeVar
+from typing import Literal, TypeVar
 
 from pydantic import BaseModel, ValidationError
 
@@ -218,6 +218,12 @@ def make_issue(
     severity: Severity,
     agent: str,
     evidence: list[str] | None = None,
+    confidence: Literal["high", "medium", "low"] = "medium",
+    source: Literal["deterministic", "tool", "llm", "hybrid"] = "tool",
+    evidence_type: list[str] | None = None,
+    suggested_fix: str | None = None,
+    suggested_tests: list[str] | None = None,
+    uncertainty: str | None = None,
 ) -> Issue:
     return Issue(
         file=file,
@@ -227,4 +233,10 @@ def make_issue(
         severity=severity,
         agent=agent,
         evidence=evidence or [],
+        confidence=confidence,
+        source=source,
+        evidence_type=evidence_type or [],
+        suggested_fix=suggested_fix,
+        suggested_tests=suggested_tests or [],
+        uncertainty=uncertainty,
     )

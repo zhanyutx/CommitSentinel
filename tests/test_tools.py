@@ -2,7 +2,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import commitsentinel.tools.bandit_tools as bandit_tools
 import commitsentinel.tools.pylint_tools as pylint_tools
+import commitsentinel.tools.ruff_tools as ruff_tools
 from commitsentinel.tools import (
     check_attribute_access,
     check_imports,
@@ -10,6 +12,8 @@ from commitsentinel.tools import (
     is_support_glue_file,
     is_test_file,
     run_ast_analysis,
+    run_bandit,
+    run_ruff,
     run_semgrep,
     scan_for_secrets,
     validate_function_signatures,
@@ -268,6 +272,110 @@ def test_execute_pylint_skips_deleted_files_without_missing_file_warning(tmp_pat
     assert report.skip_reason == "deleted_file"
     assert report.warnings == []
     assert report.analysis_notes == []
+
+
+def test_run_ruff_parses_json_findings_from_nonzero_exit(monkeypatch, tmp_path: Path) -> None:
+    target = tmp_path / "pricing.py"
+    target.write_text("import os\n")
+
+    monkeypatch.setattr(ruff_tools, "command_exists", lambda executable: executable == "ruff")
+    captured: dict[str, object] = {}
+
+    def fake_run_command(command, **kwargs):
+        captured["command"] = command
+        captured["cwd"] = kwargs.get("cwd")
+        return CommandResult(
+            command=["ruff"],
+            returncode=1,
+            stdout=(
+                '[{"filename": "pricing.py", "location": {"row": 1, "column": 1}, '
+                '"code": "F401", "message": "`os` imported but unused", '
+                '"url": "https://docs.astral.sh/ruff/rules/unused-import/"}]'
+            ),
+            stderr="",
+        )
+
+    monkeypatch.setattr(ruff_tools, "run_command", fake_run_command)
+
+    report = run_ruff(target)
+
+    assert report.skipped is False
+    assert report.warnings == []
+    assert captured["command"] == ["ruff", "check", "--output-format=json", "pricing.py"]
+    assert captured["cwd"] == target.parent
+    assert report.messages[0].code == "F401"
+    assert report.messages[0].line == 1
+    assert report.messages[0].message == "`os` imported but unused"
+
+
+def test_run_ruff_reports_missing_binary(monkeypatch, tmp_path: Path) -> None:
+    target = tmp_path / "pricing.py"
+    target.write_text("import os\n")
+
+    monkeypatch.setattr(ruff_tools, "command_exists", lambda executable: False)
+
+    report = run_ruff(target)
+
+    assert report.skipped is True
+    assert report.messages == []
+    assert report.warnings == [
+        "ruff not found in PATH or alongside the active CommitSentinel interpreter; "
+        "skipping Ruff lint checks."
+    ]
+
+
+def test_run_bandit_parses_json_findings_from_nonzero_exit(monkeypatch, tmp_path: Path) -> None:
+    target = tmp_path / "pricing.py"
+    target.write_text("password = 'secret'\n")
+
+    monkeypatch.setattr(bandit_tools, "command_exists", lambda executable: executable == "bandit")
+    captured: dict[str, object] = {}
+
+    def fake_run_command(command, **kwargs):
+        captured["command"] = command
+        captured["cwd"] = kwargs.get("cwd")
+        return CommandResult(
+            command=["bandit"],
+            returncode=1,
+            stdout=(
+                '{"results": [{"filename": "pricing.py", "line_number": 1, '
+                '"test_id": "B105", "test_name": "hardcoded_password_string", '
+                '"issue_text": "Possible hardcoded password", '
+                '"issue_severity": "LOW", "issue_confidence": "MEDIUM", '
+                '"code": "1 password = \'secret\'\\n", '
+                '"more_info": "https://bandit.readthedocs.io/"}], "errors": []}'
+            ),
+            stderr="",
+        )
+
+    monkeypatch.setattr(bandit_tools, "run_command", fake_run_command)
+
+    report = run_bandit(target)
+
+    assert report.skipped is False
+    assert report.warnings == []
+    assert captured["command"] == ["bandit", "-f", "json", "pricing.py"]
+    assert captured["cwd"] == target.parent
+    assert report.issues[0].test_id == "B105"
+    assert report.issues[0].line == 1
+    assert report.issues[0].severity == "LOW"
+    assert report.issues[0].confidence == "MEDIUM"
+
+
+def test_run_bandit_reports_missing_binary(monkeypatch, tmp_path: Path) -> None:
+    target = tmp_path / "pricing.py"
+    target.write_text("password = 'secret'\n")
+
+    monkeypatch.setattr(bandit_tools, "command_exists", lambda executable: False)
+
+    report = run_bandit(target)
+
+    assert report.skipped is True
+    assert report.issues == []
+    assert report.warnings == [
+        "bandit not found in PATH or alongside the active CommitSentinel interpreter; "
+        "skipping Bandit security checks."
+    ]
 
 
 def test_run_semgrep_skips_deleted_files_without_missing_file_warning(tmp_path: Path) -> None:

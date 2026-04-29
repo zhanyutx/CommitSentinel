@@ -19,3 +19,16 @@ class VerdictReport(BaseModel):
     analysis_notes: list[str] = Field(default_factory=list)
     human_context: list[str] = Field(default_factory=list)
     engine: str = "langgraph"
+    stage2_ran: bool = False
+    stage2_reason: str | None = None
+    escalation_triggers: list[str] = Field(default_factory=list)
+    escalation_focus_files: list[str] = Field(default_factory=list)
+    escalation_focus_symbols: list[str] = Field(default_factory=list)
+    deep_dive_summary: str = ""
+    deep_dive_confirmed_findings: list[Issue] = Field(default_factory=list)
+    deep_dive_trace: list[str] = Field(default_factory=list)
+    deep_dive_uncertainties: list[str] = Field(default_factory=list)
+    deep_dive_downgraded_findings: list[str] = Field(default_factory=list)
+    deep_dive_reproduction_hints: list[str] = Field(default_factory=list)
+    deep_dive_suggested_tests: list[str] = Field(default_factory=list)
+    deep_dive_suggested_fixes: list[str] = Field(default_factory=list)

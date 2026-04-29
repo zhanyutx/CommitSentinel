@@ -11,6 +11,8 @@ from commitsentinel.constants import (
     REVIEW_MODE_TOOL_ONLY_DEBUG,
     TOOL_ONLY_DEBUG_WARNING,
 )
+from commitsentinel.models.deep_dive import DeepDiveFindings
+from commitsentinel.models.escalation import EscalationDecision, STAGE2_PENDING_REASON
 from commitsentinel.models.findings import (
     AllFindings,
     HallucinatedCall,
@@ -46,6 +48,9 @@ class IssueCluster:
     section: str
     anchor: str
     issues: list[Issue] = field(default_factory=list)
+
+
+_CONFIDENCE_RANK = {"high": 0, "medium": 1, "low": 2}
 
 
 def _severity_weight(config: SentinelConfig, severity: Severity) -> float:
@@ -221,11 +226,16 @@ def build_verdict(
     config: SentinelConfig,
     overrides: list[Override] | None = None,
     engine: str,
+    escalation_decision: EscalationDecision | None = None,
+    deep_dive_findings: DeepDiveFindings | None = None,
 ) -> VerdictReport:
     applied_overrides = overrides or []
     working = apply_overrides_to_findings(findings, applied_overrides)
     filtered_findings = apply_specialist_boundary_filters(working)
-    deduped_issues = _coalesce_priority_findings(filtered_findings.flatten_issues())
+    deep_dive_issues = _normalize_deep_dive_issues(deep_dive_findings)
+    deduped_issues = _coalesce_priority_findings(
+        [*filtered_findings.flatten_issues(), *deep_dive_issues]
+    )
 
     raw_score = sum(
         _severity_weight(config, issue.severity) * _agent_weight(config, issue.agent)
@@ -243,6 +253,15 @@ def build_verdict(
     ]
 
     notes = findings_warnings(filtered_findings)
+    if deep_dive_findings is not None:
+        notes.extend(deep_dive_findings.warnings)
+        if deep_dive_findings.downgraded_findings:
+            notes.append(
+                "Deep-Dive downgraded findings without deleting Stage 1 results: "
+                + "; ".join(deep_dive_findings.downgraded_findings[:5])
+            )
+        if deep_dive_findings.root_cause_hypothesis:
+            notes.append(f"Deep-Dive root cause hypothesis: {deep_dive_findings.root_cause_hypothesis}")
     if engine == "langgraph" and not config.review.parallel_agents:
         notes.append(
             "Config `review.parallel_agents=false` is deprecated and ignored; CommitSentinel only supports the native LangGraph engine, and specialist execution remains graph-parallel."
@@ -253,6 +272,10 @@ def build_verdict(
         notes.append(TOOL_ONLY_DEBUG_WARNING)
     tooling_warnings, analysis_notes = _split_notes(notes)
     recommendations = _build_recommendations(deduped_issues, analysis_notes)
+    stage2_reason = None
+    stage2_ran = deep_dive_findings is not None
+    if escalation_decision is not None and escalation_decision.should_escalate:
+        stage2_reason = escalation_decision.reason if stage2_ran else STAGE2_PENDING_REASON
 
     return VerdictReport(
         review_mode=review_mode,
@@ -266,6 +289,19 @@ def build_verdict(
         analysis_notes=analysis_notes,
         human_context=human_context,
         engine=engine,
+        stage2_ran=stage2_ran,
+        stage2_reason=stage2_reason,
+        escalation_triggers=escalation_decision.triggers if escalation_decision else [],
+        escalation_focus_files=escalation_decision.focus_files if escalation_decision else [],
+        escalation_focus_symbols=escalation_decision.focus_symbols if escalation_decision else [],
+        deep_dive_summary=_deep_dive_summary(deep_dive_findings),
+        deep_dive_confirmed_findings=deep_dive_issues,
+        deep_dive_trace=deep_dive_findings.cross_file_trace if deep_dive_findings else [],
+        deep_dive_uncertainties=deep_dive_findings.uncertainties if deep_dive_findings else [],
+        deep_dive_downgraded_findings=deep_dive_findings.downgraded_findings if deep_dive_findings else [],
+        deep_dive_reproduction_hints=deep_dive_findings.reproduction_hints if deep_dive_findings else [],
+        deep_dive_suggested_tests=deep_dive_findings.suggested_tests if deep_dive_findings else [],
+        deep_dive_suggested_fixes=deep_dive_findings.suggested_fixes if deep_dive_findings else [],
     )
 
 
@@ -301,6 +337,40 @@ def apply_specialist_boundary_filters(findings: AllFindings) -> AllFindings:
         ]
 
     return filtered
+
+
+def _normalize_deep_dive_issues(deep_dive_findings: DeepDiveFindings | None) -> list[Issue]:
+    if deep_dive_findings is None:
+        return []
+
+    normalized: list[Issue] = []
+    for issue in deep_dive_findings.confirmed_findings:
+        evidence_type = list(issue.evidence_type)
+        if "deep_dive" not in evidence_type:
+            evidence_type.append("deep_dive")
+        candidate = issue.model_copy(
+            deep=True,
+            update={
+                "agent": "deep_dive",
+                "evidence_type": evidence_type,
+            },
+        )
+        if _issue_within_specialist_boundary(candidate):
+            normalized.append(candidate)
+    return normalized
+
+
+def _deep_dive_summary(deep_dive_findings: DeepDiveFindings | None) -> str:
+    if deep_dive_findings is None:
+        return ""
+    if deep_dive_findings.root_cause_hypothesis:
+        return deep_dive_findings.root_cause_hypothesis
+    confirmed_count = len(deep_dive_findings.confirmed_findings)
+    downgraded_count = len(deep_dive_findings.downgraded_findings)
+    return (
+        f"Confirmed {confirmed_count} finding(s); "
+        f"downgraded {downgraded_count} Stage 1 finding(s)."
+    )
 
 
 def _coalesce_priority_findings(issues: list[Issue]) -> list[Issue]:
@@ -339,6 +409,12 @@ def _merge_cluster(cluster: IssueCluster) -> Issue:
     representative = min(cluster.issues, key=_primary_issue_rank)
     highest_severity = min(cluster.issues, key=lambda item: issue_severity_order(item.severity)).severity
     related_agents = sorted({item.agent for item in cluster.issues if item.agent != representative.agent})
+    confidence = min(cluster.issues, key=lambda item: _CONFIDENCE_RANK[item.confidence]).confidence
+    source = _merge_sources(cluster.issues)
+    evidence_type = _merge_string_field(cluster.issues, "evidence_type")
+    suggested_tests = _merge_string_field(cluster.issues, "suggested_tests")
+    suggested_fix = _merge_suggested_fix(representative, cluster.issues)
+    uncertainty = _merge_uncertainty(cluster.issues)
 
     evidence: list[str] = []
     for item in cluster.issues:
@@ -356,8 +432,53 @@ def _merge_cluster(cluster: IssueCluster) -> Issue:
             "severity": highest_severity,
             "related_agents": related_agents,
             "evidence": evidence,
+            "confidence": confidence,
+            "source": source,
+            "evidence_type": evidence_type,
+            "suggested_fix": suggested_fix,
+            "suggested_tests": suggested_tests,
+            "uncertainty": uncertainty,
         },
     )
+
+
+def _merge_sources(issues: list[Issue]) -> str:
+    sources = {issue.source for issue in issues}
+    if "hybrid" in sources or len(sources) > 1:
+        return "hybrid"
+    return next(iter(sources), "llm")
+
+
+def _merge_string_field(issues: list[Issue], field_name: str) -> list[str]:
+    values: list[str] = []
+    for issue in issues:
+        for value in getattr(issue, field_name):
+            _append_unique(values, value)
+    return values
+
+
+def _merge_suggested_fix(representative: Issue, issues: list[Issue]) -> str | None:
+    if representative.suggested_fix and representative.suggested_fix.strip():
+        return representative.suggested_fix.strip()
+    for issue in issues:
+        if issue.suggested_fix and issue.suggested_fix.strip():
+            return issue.suggested_fix.strip()
+    return None
+
+
+def _merge_uncertainty(issues: list[Issue]) -> str | None:
+    notes: list[str] = []
+    for issue in issues:
+        if issue.uncertainty:
+            _append_unique(notes, issue.uncertainty)
+        if len(notes) >= 3:
+            break
+    if not notes:
+        return None
+    merged = " | ".join(notes)
+    if len(merged) > 320:
+        return f"{merged[:317].rstrip()}..."
+    return merged
 
 
 def _same_root_cause(

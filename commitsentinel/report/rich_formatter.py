@@ -37,6 +37,10 @@ def render_rich(report: VerdictReport):
     summary.add_row("Score", str(report.overall_score))
     summary.add_row("Severity", Text(report.severity_label, style=_severity_style(report.severity_label)))
     summary.add_row("Passed", str(report.review_passed))
+    summary.add_row("Stage 2 Ran", str(report.stage2_ran))
+    summary.add_row("Stage 2 Reason", report.stage2_reason or "None.")
+    summary.add_row("Escalation Triggers", ", ".join(report.escalation_triggers) or "None.")
+    summary.add_row("Deep-Dive Summary", report.deep_dive_summary or "None.")
 
     finding_blocks: list[Table] = []
     if report.priority_findings:
@@ -45,14 +49,21 @@ def render_rich(report: VerdictReport):
             findings_table.add_column("Severity", style="bold")
             findings_table.add_column("Location")
             findings_table.add_column("Agent")
+            findings_table.add_column("Confidence")
+            findings_table.add_column("Source")
             findings_table.add_column("Description")
             findings_table.add_column("Evidence")
             for issue in issues:
+                description = issue.description
+                if issue.suggested_fix:
+                    description = f"{description}\nFix: {issue.suggested_fix}"
                 findings_table.add_row(
                     Text(issue.severity.value, style=_severity_style(issue.severity)),
                     f"{issue.file}:{issue.line}" if issue.line else issue.file,
                     ", ".join([issue.agent, *issue.related_agents]).strip(", "),
-                    issue.description,
+                    issue.confidence,
+                    issue.source,
+                    description,
                     ", ".join(issue.evidence[:3]),
                 )
             finding_blocks.append(findings_table)
@@ -61,8 +72,10 @@ def render_rich(report: VerdictReport):
         findings_table.add_column("Severity", style="bold")
         findings_table.add_column("Location")
         findings_table.add_column("Agent")
+        findings_table.add_column("Confidence")
+        findings_table.add_column("Source")
         findings_table.add_column("Description")
-        findings_table.add_row("-", "-", "-", "No priority findings.")
+        findings_table.add_row("-", "-", "-", "-", "-", "No priority findings.")
         finding_blocks.append(findings_table)
 
     warnings = (
@@ -74,6 +87,13 @@ def render_rich(report: VerdictReport):
     actions = "\n".join(f"- {action}" for action in report.recommended_actions) if report.recommended_actions else "None."
 
     group_items = [Panel(summary, title="CommitSentinel"), *finding_blocks, Panel(actions, title="Recommended Actions")]
+    if report.stage2_ran:
+        deep_dive_lines = [
+            f"Trace: {', '.join(report.deep_dive_trace) or 'None.'}",
+            f"Downgraded: {', '.join(report.deep_dive_downgraded_findings) or 'None.'}",
+            f"Uncertainties: {', '.join(report.deep_dive_uncertainties) or 'None.'}",
+        ]
+        group_items.append(Panel("\n".join(deep_dive_lines), title="Deep-Dive"))
     group_items.append(Panel(warnings, title="Tooling Warnings"))
     group_items.append(Panel(analysis_notes, title="Analysis Notes"))
     if report.human_context:

@@ -8,7 +8,9 @@ from pydantic import BaseModel
 
 from commitsentinel.config import SentinelConfig
 from commitsentinel.diff.models import DiffContext
+from commitsentinel.models.deep_dive import DeepDiveFindings
 from commitsentinel.models.evidence import EvidenceBundle
+from commitsentinel.models.escalation import EscalationDecision
 from commitsentinel.models.findings import (
     AllFindings,
     ConsistencyFindings,
@@ -37,6 +39,8 @@ class CommitSentinelState(TypedDict, total=False):
     consistency_findings: SerializedModel | None
     test_coverage_findings: SerializedModel | None
     evidence_bundle: SerializedModel | None
+    escalation_decision: SerializedModel | None
+    deep_dive_findings: SerializedModel | None
     human_overrides: list[SerializedModel] | None
     verdict: SerializedModel | None
 
@@ -63,6 +67,18 @@ def deserialize_evidence_bundle(payload: SerializedModel | None) -> EvidenceBund
     if payload is None:
         return None
     return EvidenceBundle.model_validate(payload)
+
+
+def deserialize_escalation_decision(payload: SerializedModel | None) -> EscalationDecision | None:
+    if payload is None:
+        return None
+    return EscalationDecision.model_validate(payload)
+
+
+def deserialize_deep_dive_findings(payload: SerializedModel | None) -> DeepDiveFindings | None:
+    if payload is None:
+        return None
+    return DeepDiveFindings.model_validate(payload)
 
 
 def deserialize_verdict(payload: SerializedModel | None) -> VerdictReport | None:
@@ -110,6 +126,8 @@ def build_initial_state(
         consistency_findings=None,
         test_coverage_findings=None,
         evidence_bundle=serialize_model(EvidenceBundle()),
+        escalation_decision=None,
+        deep_dive_findings=None,
         human_overrides=[],
         verdict=None,
     )

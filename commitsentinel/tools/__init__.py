@@ -20,16 +20,20 @@ from commitsentinel.tools.coverage_tools import (
     is_test_file,
     run_coverage_check,
 )
+from commitsentinel.tools.bandit_tools import BanditIssue, BanditReport, run_bandit
 from commitsentinel.tools.evidence_collectors import (
     EvidenceCollectionResult,
     collect_api_compat_evidence,
+    collect_bandit_evidence,
     collect_pylint_evidence,
+    collect_ruff_evidence,
     collect_secret_evidence,
     collect_semgrep_evidence,
     collect_test_evidence,
 )
 from commitsentinel.tools.import_checker import ImportReport, check_imports
 from commitsentinel.tools.pylint_tools import LintReport, execute_pylint
+from commitsentinel.tools.ruff_tools import RuffMessage, RuffReport, run_ruff
 from commitsentinel.tools.secret_scanner import SecretsReport, scan_for_secrets
 from commitsentinel.tools.semgrep_tools import SemgrepReport, run_semgrep
 from commitsentinel.tools.signature_checker import (
@@ -42,6 +46,8 @@ from commitsentinel.tools.signature_checker import (
 __all__ = [
     "ASTReport",
     "AttributeReport",
+    "BanditIssue",
+    "BanditReport",
     "CodebaseContext",
     "CoverageReport",
     "ErrorPathSignal",
@@ -50,6 +56,8 @@ __all__ = [
     "ImportReport",
     "LintReport",
     "NamingReport",
+    "RuffMessage",
+    "RuffReport",
     "SecretsReport",
     "SemgrepReport",
     "SignatureReport",
@@ -59,7 +67,9 @@ __all__ = [
     "check_attribute_access",
     "check_imports",
     "collect_api_compat_evidence",
+    "collect_bandit_evidence",
     "collect_pylint_evidence",
+    "collect_ruff_evidence",
     "collect_secret_evidence",
     "collect_semgrep_evidence",
     "collect_test_evidence",
@@ -70,7 +80,9 @@ __all__ = [
     "is_support_glue_file",
     "is_test_file",
     "run_ast_analysis",
+    "run_bandit",
     "run_coverage_check",
+    "run_ruff",
     "run_semgrep",
     "sample_codebase_context",
     "scan_for_secrets",

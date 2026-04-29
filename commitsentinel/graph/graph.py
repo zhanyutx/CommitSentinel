@@ -11,9 +11,11 @@ from commitsentinel.config import SentinelConfig
 from commitsentinel.diff.models import DiffContext
 from commitsentinel.errors import ConfigurationError, EngineUnavailableError
 from commitsentinel.graph.checkpoints import LangGraphRunStore
+from commitsentinel.graph.agents.deep_dive import run_deep_dive
 from commitsentinel.graph.contracts import ReviewInputs
 from commitsentinel.graph.specialists import SPECIALIST_DEFINITIONS, SpecialistDefinition
 from commitsentinel.graph.nodes.evidence import evidence_collection_node
+from commitsentinel.graph.nodes.escalation import escalation_gate_node
 from commitsentinel.graph.nodes.human_loop import (
     HumanInterruptPayload,
     HumanResumeAction,
@@ -26,8 +28,10 @@ from commitsentinel.graph.state import (
     build_initial_state,
     collect_findings_from_state,
     deserialize_config,
+    deserialize_deep_dive_findings,
     deserialize_diff_context,
     deserialize_evidence_bundle,
+    deserialize_escalation_decision,
     deserialize_overrides,
     deserialize_verdict,
     serialize_model,
@@ -164,13 +168,27 @@ class LangGraphReviewEngine:
                 specialist.node_name,
                 self._make_specialist_node(specialist),
             )
+        builder.add_node("escalation_gate", escalation_gate_node)
+        builder.add_node("deep_dive", self._run_deep_dive_node)
         builder.add_node("human_in_the_loop", human_in_the_loop_node)
         builder.add_node("verdict", self._run_verdict_node)
 
         builder.add_edge(START, "evidence_collection")
         for specialist in SPECIALIST_DEFINITIONS:
             builder.add_edge("evidence_collection", specialist.node_name)
-            builder.add_edge(specialist.node_name, "human_in_the_loop")
+        builder.add_edge(
+            [specialist.node_name for specialist in SPECIALIST_DEFINITIONS],
+            "escalation_gate",
+        )
+        builder.add_conditional_edges(
+            "escalation_gate",
+            self._route_after_escalation,
+            {
+                "deep_dive": "deep_dive",
+                "human_in_the_loop": "human_in_the_loop",
+            },
+        )
+        builder.add_edge("deep_dive", "human_in_the_loop")
         builder.add_edge("verdict", END)
         return builder.compile(checkpointer=checkpointer or InMemorySaver())
 
@@ -191,12 +209,49 @@ class LangGraphReviewEngine:
 
         return node
 
+    def _run_deep_dive_node(self, state: CommitSentinelState) -> CommitSentinelState:
+        escalation_decision = deserialize_escalation_decision(state.get("escalation_decision"))
+        if escalation_decision is None or not escalation_decision.should_escalate:
+            return {"deep_dive_findings": None}
+
+        diff_context = deserialize_diff_context(state["diff_context"])
+        config = deserialize_config(state["config"])
+        evidence_bundle = deserialize_evidence_bundle(state.get("evidence_bundle"))
+        findings = collect_findings_from_state(state)
+        deep_dive_findings = run_deep_dive(
+            ReviewInputs(
+                diff_context=diff_context,
+                config=config,
+                llm=self.llm,
+                evidence_bundle=evidence_bundle,
+            ),
+            findings,
+            escalation_decision,
+        )
+        return {"deep_dive_findings": serialize_model(deep_dive_findings)}
+
     def _run_verdict_node(self, state: CommitSentinelState) -> CommitSentinelState:
         findings = collect_findings_from_state(state)
         config = deserialize_config(state["config"])
         overrides = deserialize_overrides(state.get("human_overrides"))
-        verdict = build_verdict(findings, config=config, overrides=overrides, engine=self.name)
+        escalation_decision = deserialize_escalation_decision(state.get("escalation_decision"))
+        deep_dive_findings = deserialize_deep_dive_findings(state.get("deep_dive_findings"))
+        verdict = build_verdict(
+            findings,
+            config=config,
+            overrides=overrides,
+            engine=self.name,
+            escalation_decision=escalation_decision,
+            deep_dive_findings=deep_dive_findings,
+        )
         return {"verdict": serialize_model(verdict)}
+
+    @staticmethod
+    def _route_after_escalation(state: CommitSentinelState) -> str:
+        escalation_decision = deserialize_escalation_decision(state.get("escalation_decision"))
+        if escalation_decision is not None and escalation_decision.should_escalate:
+            return "deep_dive"
+        return "human_in_the_loop"
 
     @staticmethod
     def _extract_interrupt_payload(result: dict) -> dict:
